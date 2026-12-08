@@ -126,7 +126,9 @@ function distPoly(x,y,ps){if(ps.length===1)return Math.hypot(x-ps[0].x,y-ps[0].y
   for(let i=1;i<ps.length;i++){const a=ps[i-1],b=ps[i];const dx=b.x-a.x,dy=b.y-a.y,L=dx*dx+dy*dy;let t=L?((x-a.x)*dx+(y-a.y)*dy)/L:0;t=Math.max(0,Math.min(1,t));const d=Math.hypot(x-a.x-t*dx,y-a.y-t*dy);if(d<best)best=d}return best}
 const hasTerr=()=>!!(P.contours&&P.contours.length);
 function heightAt(x,y){ // 一番近い等高線と、それと標高が違う一番近い等高線の間を距離で直線補間
-  const cs=P.contours;if(!cs||!cs.length)return null;const ds=cs.map(c=>({z:c.z,d:distPoly(x,y,c.points)})).sort((a,b)=>a.d-b.d);
+  const cs=P.contours;if(!cs||!cs.length)return null;
+  if(cs.every(c=>c.points.length===1)){const ds=cs.map(c=>({z:c.z,d:Math.hypot(x-c.points[0].x,y-c.points[0].y)})).sort((a,b)=>a.d-b.d).slice(0,8);if(ds[0].d<.5)return ds[0].z;let sw=0,sz=0;ds.forEach(q=>{const w=1/(q.d*q.d);sw+=w;sz+=w*q.z});return sz/sw}
+  const ds=cs.map(c=>({z:c.z,d:distPoly(x,y,c.points)})).sort((a,b)=>a.d-b.d);
   const A=ds[0];if(A.d<.5)return A.z;const B=ds.find(q=>q.z!==A.z);if(!B)return A.z;return A.z+(B.z-A.z)*A.d/(A.d+B.d)}
 function interpZ(pts){ // 高さ未入力の点: 等高線があれば地形から、なければ前後の入力済みの点から水平距離で直線補間
   if(hasTerr())return pts.map(p=>p.z!=null?p.z:heightAt(p.x,p.y));
@@ -239,19 +241,20 @@ function up(e){if(!ptrs.has(e.pointerId))return;ptrs.delete(e.pointerId);if(!g0)
 stage.addEventListener('pointerup',up);stage.addEventListener('pointercancel',up);
 stage.addEventListener('wheel',e=>{if(!img||mode==='3d'||V==='map')return;e.preventDefault();const k=Math.exp(-e.deltaY/400);const ix=(e.offsetX-view.tx)/view.s,iy=(e.offsetY-view.ty)/view.s;view.s*=k;view.tx=e.offsetX-ix*view.s;view.ty=e.offsetY-iy*view.s;draw()},{passive:false});
 function hit(x,y){const pts=R().points;let b=-1,bd=24;pts.forEach((p,i)=>{const s=S(p);const d=Math.hypot(s.x-x,s.y-y);if(d<bd){bd=d;b=i}});return b}
-let cDraft=[],cZ=null,cStep=5;
+let cDraft=[],cZ=null,cStep=5,cPt=false,pickTol=60;
 let hist=[];const snap=()=>{hist.push(JSON.stringify(R().points));if(hist.length>100)hist.shift()};
 function tap(x,y,h){const p=I(x,y);
   if(mode==='draw'){if(h>=0){sel=h}else{snap();R().points.push({x:p.x,y:p.y,z:null});sel=R().points.length-1;save()}panel();draw()}
   else if(mode==='calib'){if(calibPts.length>=2)calibPts=[];calibPts.push(p);panel();draw()}
   else if(mode==='corner'){if(corners.length>=4)corners=[];corners.push(p);panel();draw()}
-  else if(mode==='contour'){cDraft.push(p);panel();draw()}}
+  else if(mode==='contour'){if(cPt){if(cZ==null||isNaN(cZ))return toast('先に標高を入れてください');P.contours.push({z:cZ,points:[p]});save();toast(cZ+'m の標高点を登録');panel();draw();return}cDraft.push(p);panel();draw()}
+  else if(mode==='pick')pickLine(p)}
 // ---- 下の操作盤 ----
 const ctxEl=$('ctx');
 // 用紙サイズ（長辺mm）。図面画像の長辺＝用紙の長辺として縮尺から実寸を出す
 const PAPERS=[['auto','PDFの用紙のまま',0],['A0','A0',1189],['A1','A1',841],['A2','A2',594],['A3','A3',420],['A4','A4',297],['B3','B3',515],['B4','B4',364]];
 let lastPaper=null;const paperSel=()=>P.calib&&P.calib.paper||lastPaper||(P.drawing.type==='pdf'?'auto':'A3');
-const MODES={paper:[['pan','移動'],['corner','写真の歪み補正'],['calib','縮尺合わせ'],['contour','等高線'],['draw','ルートを描く'],['3d','3D'],['list','区間一覧']],map:[['mpan','現場を探す'],['place','図面を地図に合わせる'],['draw','ルートを描く'],['3d','3D'],['list','区間一覧']]};
+const MODES={paper:[['pan','移動'],['corner','写真の歪み補正'],['calib','縮尺合わせ'],['contour','等高線'],['pick','線を取り込む'],['draw','ルートを描く'],['3d','3D'],['list','区間一覧']],map:[['mpan','現場を探す'],['place','図面を地図に合わせる'],['draw','ルートを描く'],['3d','3D'],['list','区間一覧']]};
 function setMode(m){mode=m;if(m!=='draw')sel=null;
   $('modes').innerHTML=MODES[V].filter(([k])=>k!=='corner'||(P.drawing&&P.drawing.type==='photo'&&!P.drawing.corrected)).map(([k,t])=>`<button data-m="${k}"${k===m?' class="on"':''}>${t}</button>`).join('');
   $('vbtn').hidden=!img;$('vbtn').textContent=V==='map'?'図面で見る':'地図で見る';$('vbtn').classList.toggle('on',V==='map');
@@ -343,11 +346,14 @@ function panel(){
   if(mode==='place'){ctxEl.innerHTML=`<span class="hint">1本指で図面を移動、2本指で回転・拡大。道や建物を航空写真に合わせます。</span>${c?`<label><input id="lk" type="checkbox"${lockS?' checked':''} style="width:auto;min-height:0"> 縮尺を固定</label>`:''}${opa()}<button class="pri" id="pdone">完了</button>`;
     if($('lk'))$('lk').onchange=e=>{lockS=e.target.checked};bindOpa();$('pdone').onclick=()=>setMode(P.calib?'draw':'mpan')}
   if(mode==='contour'){const n=(P.contours||[]).length;
-    ctxEl.innerHTML=`<span class="hint">標高を決めて、図面の等高線に沿ってタップ（${cDraft.length}点）。1点だけなら標高点になります。登録済み ${n} 本。</span><label>標高 <input id="cz" type="number" inputmode="decimal" step="any" value="${cZ??''}" placeholder="m"> m</label><button id="czm">－</button><button id="czp">＋</button><label>間隔 <select id="cs">${[1,2,5,10].map(v=>`<option${v===cStep?' selected':''}>${v}</option>`).join('')}</select> m</label><button class="pri" id="cok2"${cDraft.length?'':' disabled'}>この線を確定</button><button id="cub"${cDraft.length?'':' disabled'}>1点戻す</button><button id="cdl"${n?'':' disabled'}>最後の線を消す</button>`;
+    ctxEl.innerHTML=`<span class="hint">${cPt?'標高を入れてから、図面のその地点をタップすると標高点になります。':`標高を決めて、図面の等高線に沿ってタップ（${cDraft.length}点）。1点だけなら標高点になります。`}登録済み ${n} 件。</span><label>標高 <input id="cz" type="number" inputmode="decimal" step="any" value="${cZ??''}" placeholder="m"> m</label><button id="czm">－</button><button id="czp">＋</button><label>間隔 <select id="cs">${[1,2,5,10].map(v=>`<option${v===cStep?' selected':''}>${v}</option>`).join('')}</select> m</label><button class="pri" id="cok2"${cDraft.length?'':' disabled'}>この線を確定</button><button id="cub"${cDraft.length?'':' disabled'}>1点戻す</button><button id="cdl"${n?'':' disabled'}>最後の線を消す</button><label><input id="cpt" type="checkbox"${cPt?' checked':''} style="width:auto;min-height:0"> 標高点（1タップで登録）</label>`;
+    $('cpt').onchange=e=>{cPt=e.target.checked;cDraft=[];panel();draw()};
     $('cz').onchange=e=>{const v=e.target.value.trim();cZ=v===''?null:parseFloat(v)};$('cs').onchange=e=>{cStep=+e.target.value};
     $('czm').onclick=()=>{cZ=(cZ??0)-cStep;$('cz').value=cZ};$('czp').onclick=()=>{cZ=(cZ??0)+cStep;$('cz').value=cZ};
     $('cok2').onclick=()=>{if(cZ==null||isNaN(cZ))return toast('標高を入れてください');if(!P.contours)P.contours=[];P.contours.push({z:cZ,points:cDraft});cDraft=[];save();toast(cZ+'m の等高線を登録しました');panel();draw()};
     $('cub').onclick=()=>{cDraft.pop();panel();draw()};$('cdl').onclick=()=>{P.contours.pop();save();panel();draw()};return}
+  if(mode==='pick'){ctxEl.innerHTML=`<span class="hint">図面のルートの色の線（ピンクなど）を1回タップすると、同じ色の線をたどってルートとして取り込みます。枝分かれは別のルートになります。</span><label>色の近さ <select id="pt">${[[35,'厳しめ'],[60,'ふつう'],[90,'ゆるめ']].map(([v,t])=>`<option value="${v}"${v===pickTol?' selected':''}>${t}</option>`).join('')}</select></label>`;
+    $('pt').onchange=e=>{pickTol=+e.target.value};return}
   if(mode==='3d'){ctxEl.innerHTML=!c?'<span class="hint">先に縮尺を設定してください。</span>':`<span class="hint">1本指で回転、2本指で拡大・移動。色の切れ目が3mのレール1本です。</span><label>高さの強調 <select id="ex">${[1,2,3,5].map(v=>`<option value="${v}"${v===ex3?' selected':''}>${v}倍</option>`).join('')}</select></label><label><input id="pl" type="checkbox"${plane3?' checked':''} style="width:auto;min-height:0"> 図面を表示</label><button id="rv">視点を戻す</button>`;
     if(c){$('ex').onchange=e=>{ex3=+e.target.value;build3d(true)};$('pl').onchange=e=>{plane3=e.target.checked;build3d(false)};$('rv').onclick=()=>build3d(true)}return}
   if(mode==='draw'&&V==='map'&&!P.geo){ctxEl.innerHTML='<span class="hint">先に「図面を地図に合わせる」で図面の位置を決めてください。</span>';return}
@@ -365,6 +371,32 @@ function panel(){
     $('clr').onclick=()=>{if($('clr').dataset.k){P=blank();img=null;put('project',null);$('empty').hidden=false;toView('paper');setMode('pan');draw()}else{$('clr').dataset.k=1;$('clr').textContent='本当に閉じる（ルートも消えます）'}}}
 }
 
+
+// ---- 色の線からルートを取り込む ----
+function pickLine(p){busy(1);setTimeout(()=>{try{pickLine2(p)}catch(e){toast('取り込めませんでした')}busy(0)},30)}
+function pickLine2(p){const W=img.width,H=img.height;const c=document.createElement('canvas');c.width=W;c.height=H;const g=c.getContext('2d',{willReadFrequently:true});g.drawImage(img,0,0);const d=g.getImageData(0,0,W,H).data;
+  // タップ位置の近く(半径12px)で一番「色の濃い」画素を基準色にする
+  let best=-1,bx=0,by=0;const R0=Math.round(12/view.s)+2;for(let y=Math.max(0,Math.round(p.y)-R0);y<=Math.min(H-1,Math.round(p.y)+R0);y++)for(let x=Math.max(0,Math.round(p.x)-R0);x<=Math.min(W-1,Math.round(p.x)+R0);x++){const i=(y*W+x)*4;const r=d[i],gg=d[i+1],b=d[i+2];const sat=Math.max(r,gg,b)-Math.min(r,gg,b);if(sat>best){best=sat;bx=x;by=y}}
+  if(best<60)return toast('色の付いた線が見つかりません。線の上をタップしてください');
+  const hue=(r,g,b)=>{const mx=Math.max(r,g,b),mn=Math.min(r,g,b),c=mx-mn;if(!c)return 0;let h=mx===r?((g-b)/c)%6:mx===g?(b-r)/c+2:(r-g)/c+4;return(h*60+360)%360};
+  const i0=(by*W+bx)*4,h0=hue(d[i0],d[i0+1],d[i0+2]),htol=pickTol/3;
+  const C=3,cw=Math.ceil(W/C),ch=Math.ceil(H/C),cell=new Uint8Array(cw*ch);
+  for(let y=0;y<H;y++)for(let x=0;x<W;x++){const i=(y*W+x)*4,r=d[i],gg=d[i+1],b=d[i+2];if(Math.max(r,gg,b)-Math.min(r,gg,b)<45)continue;let dh=Math.abs(hue(r,gg,b)-h0);dh=Math.min(dh,360-dh);if(dh<htol)cell[((y/C)|0)*cw+((x/C)|0)]=1}
+  // タップした線とつながっている部分だけ
+  const start=((by/C)|0)*cw+((bx/C)|0);if(!cell[start])return toast('線を見つけられませんでした');
+  const NR=3,nb=k=>{const x=k%cw,y=(k/cw)|0,o=[];for(let dy=-NR;dy<=NR;dy++)for(let dx=-NR;dx<=NR;dx++){if(!dx&&!dy)continue;const X=x+dx,Y=y+dy;if(X>=0&&Y>=0&&X<cw&&Y<ch&&cell[Y*cw+X])o.push(Y*cw+X)}return o};
+  const bfs=(srcs,allowed)=>{const dist=new Map(),prev=new Map();const q=[...srcs];srcs.forEach(s=>dist.set(s,0));for(let h=0;h<q.length;h++){const k=q[h];for(const n of nb(k)){if(dist.has(n)||(allowed&&!allowed(n)))continue;dist.set(n,dist.get(k)+1);prev.set(n,k);q.push(n)}}return{dist,prev}};
+  const comp=bfs([start]);if(comp.dist.size<10)return toast('線が短すぎます');
+  const far=dm=>{let m=-1,k=null;dm.forEach((v,kk)=>{if(v>m){m=v;k=kk}});return[k,m]};
+  const pathTo=(prev,k)=>{const o=[k];while(prev.has(k)){k=prev.get(k);o.push(k)}return o};
+  const [A]=far(comp.dist);const fromA=bfs([A]);const [B]=far(fromA.dist);const paths=[pathTo(fromA.prev,B)];
+  const covered=new Set();const cover=path=>path.forEach(k=>{covered.add(k);nb(k).forEach(n=>covered.add(n))});cover(paths[0]);
+  for(let it=0;it<12;it++){const r=bfs([...covered].filter(k=>comp.dist.has(k)),k=>!covered.has(k));let m=-1,k=null;r.dist.forEach((v,kk)=>{if(!covered.has(kk)&&v>m){m=v;k=kk}});if(m<6)break;const pth=pathTo(r.prev,k).reverse();paths.push(pth);cover(pth)}
+  const toPx=k=>({x:(k%cw)*C+C/2,y:((k/cw)|0)*C+C/2});
+  const dp=(ps,eps)=>{if(ps.length<3)return ps;let mi=0,md=0;const a=ps[0],b=ps[ps.length-1];for(let i=1;i<ps.length-1;i++){const dd=distPoly(ps[i].x,ps[i].y,[a,b]);if(dd>md){md=dd;mi=i}}return md>eps?dp(ps.slice(0,mi+1),eps).slice(0,-1).concat(dp(ps.slice(mi),eps)):[a,b]};
+  const n0=P.routes.length,empty=P.routes.length===1&&!P.routes[0].points.length;if(empty)P.routes=[];
+  paths.forEach((pth,i)=>{const pts=dp(pth.map(toPx),Math.max(4,C*1.6)).map(q=>({x:q.x,y:q.y,z:null}));P.routes.push({id:uid(),name:`取り込みルート${P.routes.length+1}`,kind:'drawing',points:pts})});
+  P.cur=empty?0:n0;hist=[];save();setMode('draw');toast(`${paths.length}本のルートを取り込みました`+(paths.length>1?'（枝分かれは別ルート）':''))}
 // ---- 3D表示（three.js） ----
 const THREE_URL='https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js',ORBIT_URL='https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js';
 let T3=null,ex3=1,plane3=true,t3info='';
