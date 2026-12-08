@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
 <title>モノレール ルート作図</title>
-<meta name="claude:search" content="図面のPDFやスマホで撮った図面写真を読み込み、縮尺を合わせてモノレールのルートを指でなぞって描くスマホ向けの作図ツール。3mごとのレール区切りの目盛り、全長とレール本数、各点の高さから勾配を表示する。写真は四隅をタップして台形補正できる。">
+<meta name="claude:search" content="図面のPDFやスマホで撮った図面写真を読み込み、縮尺を合わせてモノレールのルートを指でなぞって描き、航空写真に重ねたり3Dで見たりできるスマホ向けの作図ツール。3mごとのレール区切りの目盛り、全長とレール本数、各点の高さから勾配を表示する。写真は四隅をタップして台形補正できる。">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;700&display=swap" rel="stylesheet">
@@ -32,6 +32,7 @@ button:disabled{opacity:.4}
 #stage{flex:1;position:relative;overflow:hidden;touch-action:none;background:light-dark(#d5d9dc,#202528)}
 #cv{position:absolute;inset:0;width:100%;height:100%}
 #map{position:absolute;inset:0;z-index:0;background:#2a2f33}
+#v3{position:absolute;inset:0;z-index:1;background:linear-gradient(#bcd3e4,#e9eef1);touch-action:none}#v3 canvas{display:block;width:100%;height:100%}
 .ovl{position:absolute;left:0;top:0;transform-origin:0 0;pointer-events:none;max-width:none!important}
 .pt{width:18px;height:18px;border-radius:50%;background:#fff;border:3px solid #1f2326;margin:-9px 0 0 -9px}
 .pt.s{background:#2fbf71}.pt.e{background:#ff6a13}.pt.sel{border-color:#00b4ff;transform:scale(1.3)}
@@ -42,6 +43,7 @@ button:disabled{opacity:.4}
 #empty p{margin:0;max-width:32em;color:light-dark(#4a5258,#aab3b9)}
 #empty .row{display:flex;gap:10px;flex-wrap:wrap;justify-content:center}
 #empty button{color:#fff}
+#stat,#toast,#busy{z-index:3}
 #stat{position:absolute;left:8px;top:8px;background:rgba(31,35,38,.88);color:#fff;border-radius:10px;padding:6px 10px;font-size:14px;pointer-events:none;max-width:calc(100% - 16px)}
 #stat b{color:var(--acc);font-size:18px}
 footer{background:var(--panel);color:#fff;padding:8px 10px calc(8px + env(safe-area-inset-bottom))}
@@ -72,6 +74,7 @@ footer{background:var(--panel);color:#fff;padding:8px 10px calc(8px + env(safe-a
 <div id="stage">
   <canvas id="cv"></canvas>
   <div id="map" hidden></div>
+  <div id="v3" hidden></div>
   <div id="empty">
     <h2>図面を読み込んで<br>ルートをなぞる</h2>
     <p>PDFの図面、または現場で撮った図面の写真を開きます。縮尺を合わせると、3mごとのレール区切りと全長が出ます。</p>
@@ -155,7 +158,7 @@ function drawRoute(r,cur){
 function totals(r){const s=segInfo(r.points);const L=s.reduce((a,b)=>a+b.L,0);return{L,n:Math.ceil(L/RAIL-1e-9),ng:s.filter(x=>x.ng).length,s}}
 function updStat(){const st=$('stat');if(!img){st.hidden=true;return}st.hidden=false;
   if(!P.calib){st.innerHTML='縮尺が未設定です（「縮尺合わせ」で設定）';return}
-  const t=totals(R());st.innerHTML=`${esc(R().name)}　全長 <b>${t.L.toFixed(1)}</b> m　レール <b>${t.n}</b> 本（3m）`+(t.ng?`<br><span style="color:#ff8a7a">勾配オーバー ${t.ng} 区間</span>`:'')}
+  const t=totals(R());st.innerHTML=(mode==='3d'&&t3info?`<span>${esc(t3info)}</span><br>`:'')+`${esc(R().name)}　全長 <b>${t.L.toFixed(1)}</b> m　レール <b>${t.n}</b> 本（3m）`+(t.ng?`<br><span style="color:#ff8a7a">勾配オーバー ${t.ng} 区間</span>`:'')}
 // ---- 図面の読み込み ----
 async function loadFile(f){if(!f)return;busy(1);try{
   if(f.type==='application/pdf'||/\.pdf$/i.test(f.name)){
@@ -222,7 +225,7 @@ function up(e){if(!ptrs.has(e.pointerId))return;ptrs.delete(e.pointerId);if(!g0)
   if(g0.pinch){if(ptrs.size===0)g0=null;return}
   if(!g0.moved)tap(g0.x,g0.y,g0.hit);else if(g0.hit>=0){save();panel()}g0=null}
 stage.addEventListener('pointerup',up);stage.addEventListener('pointercancel',up);
-stage.addEventListener('wheel',e=>{if(!img)return;e.preventDefault();const k=Math.exp(-e.deltaY/400);const ix=(e.offsetX-view.tx)/view.s,iy=(e.offsetY-view.ty)/view.s;view.s*=k;view.tx=e.offsetX-ix*view.s;view.ty=e.offsetY-iy*view.s;draw()},{passive:false});
+stage.addEventListener('wheel',e=>{if(!img||mode==='3d'||V==='map')return;e.preventDefault();const k=Math.exp(-e.deltaY/400);const ix=(e.offsetX-view.tx)/view.s,iy=(e.offsetY-view.ty)/view.s;view.s*=k;view.tx=e.offsetX-ix*view.s;view.ty=e.offsetY-iy*view.s;draw()},{passive:false});
 function hit(x,y){const pts=R().points;let b=-1,bd=24;pts.forEach((p,i)=>{const s=S(p);const d=Math.hypot(s.x-x,s.y-y);if(d<bd){bd=d;b=i}});return b}
 let hist=[];const snap=()=>{hist.push(JSON.stringify(R().points));if(hist.length>100)hist.shift()};
 function tap(x,y,h){const p=I(x,y);
@@ -234,11 +237,11 @@ const ctxEl=$('ctx');
 // 用紙サイズ（長辺mm）。図面画像の長辺＝用紙の長辺として縮尺から実寸を出す
 const PAPERS=[['auto','PDFの用紙のまま',0],['A0','A0',1189],['A1','A1',841],['A2','A2',594],['A3','A3',420],['A4','A4',297],['B3','B3',515],['B4','B4',364]];
 let lastPaper=null;const paperSel=()=>P.calib&&P.calib.paper||lastPaper||(P.drawing.type==='pdf'?'auto':'A3');
-const MODES={paper:[['pan','移動'],['corner','写真の歪み補正'],['calib','縮尺合わせ'],['draw','ルートを描く'],['list','区間一覧']],map:[['mpan','現場を探す'],['place','図面を地図に合わせる'],['draw','ルートを描く'],['list','区間一覧']]};
+const MODES={paper:[['pan','移動'],['corner','写真の歪み補正'],['calib','縮尺合わせ'],['draw','ルートを描く'],['3d','3D'],['list','区間一覧']],map:[['mpan','現場を探す'],['place','図面を地図に合わせる'],['draw','ルートを描く'],['3d','3D'],['list','区間一覧']]};
 function setMode(m){mode=m;if(m!=='draw')sel=null;
   $('modes').innerHTML=MODES[V].filter(([k])=>k!=='corner'||(P.drawing&&P.drawing.type==='photo'&&!P.drawing.corrected)).map(([k,t])=>`<button data-m="${k}"${k===m?' class="on"':''}>${t}</button>`).join('');
   $('vbtn').hidden=!img;$('vbtn').textContent=V==='map'?'図面で見る':'地図で見る';$('vbtn').classList.toggle('on',V==='map');
-  if(map)placeMode(m==='place');panel();draw()}
+  if(map)placeMode(m==='place');$('v3').hidden=m!=='3d';if(m==='3d')show3d();panel();draw()}
 $('modes').onclick=e=>{const b=e.target.closest('button');if(b&&img)setMode(b.dataset.m)};
 function toView(v){V=v;$('map').hidden=V!=='map';cv.style.visibility=V==='map'?'hidden':'';if(V==='paper'&&map)placeMode(false)}
 $('vbtn').onclick=()=>{if(!img)return;toView(V==='map'?'paper':'map');
@@ -325,6 +328,8 @@ function panel(){
     $('qb').onclick=search;$('q').onkeydown=e=>{if(e.key==='Enter')search()};$('gps').onclick=toggleGps;bindOpa()}
   if(mode==='place'){ctxEl.innerHTML=`<span class="hint">1本指で図面を移動、2本指で回転・拡大。道や建物を航空写真に合わせます。</span>${c?`<label><input id="lk" type="checkbox"${lockS?' checked':''} style="width:auto;min-height:0"> 縮尺を固定</label>`:''}${opa()}<button class="pri" id="pdone">完了</button>`;
     if($('lk'))$('lk').onchange=e=>{lockS=e.target.checked};bindOpa();$('pdone').onclick=()=>setMode(P.calib?'draw':'mpan')}
+  if(mode==='3d'){ctxEl.innerHTML=!c?'<span class="hint">先に縮尺を設定してください。</span>':`<span class="hint">1本指で回転、2本指で拡大・移動。色の切れ目が3mのレール1本です。</span><label>高さの強調 <select id="ex">${[1,2,3,5].map(v=>`<option value="${v}"${v===ex3?' selected':''}>${v}倍</option>`).join('')}</select></label><label><input id="pl" type="checkbox"${plane3?' checked':''} style="width:auto;min-height:0"> 図面を表示</label><button id="rv">視点を戻す</button>`;
+    if(c){$('ex').onchange=e=>{ex3=+e.target.value;build3d(true)};$('pl').onchange=e=>{plane3=e.target.checked;build3d(false)};$('rv').onclick=()=>build3d(true)}return}
   if(mode==='draw'&&V==='map'&&!P.geo){ctxEl.innerHTML='<span class="hint">先に「図面を地図に合わせる」で図面の位置を決めてください。</span>';return}
   if(mode==='draw'){const r=R();const pt=sel!=null?r.points[sel]:null;
     ctxEl.innerHTML=`<select id="rs">${P.routes.map((x,i)=>`<option value="${i}"${i===P.cur?' selected':''}>${esc(x.name)}</option>`).join('')}<option value="new">＋新しいルート</option></select>`+
@@ -339,6 +344,48 @@ function panel(){
     $('cp').onclick=async()=>{const data={calib:P.calib,drawing:{name:P.drawing.name,w:P.drawing.w,h:P.drawing.h},routes:P.routes.map(r=>({...r,points_m:r.points.map(toM)}))};try{await navigator.clipboard.writeText(JSON.stringify(data));toast('コピーしました')}catch(e){toast('コピーできませんでした')}};
     $('clr').onclick=()=>{if($('clr').dataset.k){P=blank();img=null;put('project',null);$('empty').hidden=false;toView('paper');setMode('pan');draw()}else{$('clr').dataset.k=1;$('clr').textContent='本当に閉じる（ルートも消えます）'}}}
 }
+
+// ---- 3D表示（three.js） ----
+const THREE_URL='https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js',ORBIT_URL='https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js';
+let T3=null,ex3=1,plane3=true,t3info='';
+function loadScript(u){return new Promise((ok,ng)=>{const e=document.createElement('script');e.src=u;e.onload=ok;e.onerror=()=>ng(new Error('3Dの部品を読み込めません'));document.head.appendChild(e)})}
+async function show3d(){if(!P.calib)return;try{if(!window.THREE)await loadScript(THREE_URL);if(!THREE.OrbitControls)await loadScript(ORBIT_URL)}catch(e){toast(e.message);return}
+  if(!T3){const el=$('v3');let rd;try{rd=new THREE.WebGLRenderer({antialias:true,alpha:true})}catch(e){toast('この端末では3D表示が使えません');return}
+    rd.setPixelRatio(Math.min(devicePixelRatio||1,2));el.appendChild(rd.domElement);const sc=new THREE.Scene();const cam=new THREE.PerspectiveCamera(50,1,.5,20000);
+    sc.add(new THREE.HemisphereLight(0xffffff,0x667755,.9));const dl=new THREE.DirectionalLight(0xffffff,.6);dl.position.set(1,2,1.5);sc.add(dl);
+    const oc=new THREE.OrbitControls(cam,rd.domElement);oc.enableDamping=true;oc.maxPolarAngle=Math.PI*.495;oc.screenSpacePanning=true;
+    const g=new THREE.Group();sc.add(g);T3={rd,sc,cam,oc,g,el,tex:null,texSrc:null};
+    new ResizeObserver(()=>{const w=el.clientWidth,h=el.clientHeight;if(!w||!h)return;rd.setSize(w,h,false);cam.aspect=w/h;cam.updateProjectionMatrix()}).observe(el);
+    const loop=()=>{requestAnimationFrame(loop);if(el.hidden)return;oc.update();rd.render(sc,cam)};loop()}
+  build3d(true)}
+function build3d(resetView){if(!T3||!P.calib)return;const {g,cam,oc}=T3;while(g.children.length){const o=g.children.pop();o.geometry&&o.geometry.dispose();o.material&&o.material!==T3.texMat&&o.material.dispose&&o.material.dispose()}
+  const r=R(),pts=r.points,m=P.calib.mPerPx;const zi=interpZ(pts);const known=zi.filter(v=>v!=null);
+  // 両端の未入力は一番近い入力済みの高さ、全部未入力なら0
+  const zs=zi.map((v,i)=>{if(v!=null)return v;if(!known.length)return 0;let a=i;while(a>=0&&zi[a]==null)a--;if(a>=0)return zi[a];let b=i;while(zi[b]==null)b++;return zi[b]});
+  const zmin=known.length?Math.min(...zs):0;
+  const W=P.drawing.w*m,H=P.drawing.h*m;let cx=W/2,cy=H/2;if(pts.length){cx=pts.reduce((a,p)=>a+p.x,0)/pts.length*m;cy=pts.reduce((a,p)=>a+p.y,0)/pts.length*m}
+  const V3=(x,y,z)=>new THREE.Vector3(x*m-cx,(z-zmin)*ex3,y*m-cy);
+  // 図面を地面に
+  if(plane3){if(T3.texSrc!==P.drawing.src){T3.tex&&T3.tex.dispose();T3.tex=new THREE.TextureLoader().load(P.drawing.src);T3.texSrc=P.drawing.src;T3.tex.anisotropy=4}
+    const pm=new THREE.Mesh(new THREE.PlaneGeometry(W,H),new THREE.MeshBasicMaterial({map:T3.tex,transparent:true,opacity:.85,side:THREE.DoubleSide}));pm.rotation.x=-Math.PI/2;pm.position.set(W/2-cx,-.05,H/2-cy);g.add(pm)}
+  else{const gr=new THREE.GridHelper(Math.max(W,H),Math.max(2,Math.round(Math.max(W,H)/10)),0x8899aa,0xc5ced6);gr.position.set(W/2-cx,-.05,H/2-cy);g.add(gr)}
+  t3info='';if(pts.length<2){if(resetView)fitCam(new THREE.Box3(new THREE.Vector3(-W/2,0,-H/2),new THREE.Vector3(W/2,10,H/2)));return}
+  // 3mごとに区切った点列
+  const segs=segInfo(pts),seq=[{x:pts[0].x,y:pts[0].y,z:zs[0],tick:false,ng:false}];let cum=0,nt=1;
+  segs.forEach(sg=>{const a=pts[sg.i-1],b=pts[sg.i],za=zs[sg.i-1],zb=zs[sg.i];const dh=Math.hypot(b.x-a.x,b.y-a.y)*m,L=Math.hypot(dh,zb-za)||0;const deg=dh?Math.atan2(zb-za,dh)*180/Math.PI:0;const ng=deg>UP_MAX||deg<-DOWN_MAX;
+    while(L&&nt*RAIL<=cum+L+1e-9){const f=(nt*RAIL-cum)/L;seq.push({x:a.x+(b.x-a.x)*f,y:a.y+(b.y-a.y)*f,z:za+(zb-za)*f,tick:true,ng});nt++}
+    const last=seq[seq.length-1];if(Math.hypot(last.x-b.x,last.y-b.y)*m>1e-3)seq.push({x:b.x,y:b.y,z:zb,tick:false,ng});else last.ng=last.ng||ng;cum+=L});
+  const cols=[0xff6a13,0xfff1e6],box=new THREE.Box3();let piece=0;const up=new THREE.Vector3(0,1,0);
+  const rad=Math.max(.12,Math.min(.6,cum/400));
+  for(let i=1;i<seq.length;i++){const A=V3(seq[i-1].x,seq[i-1].y,seq[i-1].z),B=V3(seq[i].x,seq[i].y,seq[i].z);const d=B.clone().sub(A),len=d.length();if(len<1e-4){if(seq[i].tick)piece++;continue}
+    const cyl=new THREE.Mesh(new THREE.CylinderGeometry(rad,rad,len,8),new THREE.MeshLambertMaterial({color:seq[i].ng?0xff2a2a:cols[piece%2]}));cyl.position.copy(A).add(B).multiplyScalar(.5);cyl.quaternion.setFromUnitVectors(up,d.normalize());g.add(cyl);box.expandByPoint(A);box.expandByPoint(B);
+    if(seq[i].tick){piece++;const pst=new THREE.Mesh(new THREE.CylinderGeometry(rad*.35,rad*.35,Math.max(B.y,.01),6),new THREE.MeshLambertMaterial({color:0x56616a}));pst.position.set(B.x,B.y/2,B.z);g.add(pst)}}
+  [[0,0x2fbf71],[seq.length-1,0xff6a13]].forEach(([k,c])=>{const s=seq[k];const sp=new THREE.Mesh(new THREE.SphereGeometry(rad*3,16,12),new THREE.MeshLambertMaterial({color:c}));sp.position.copy(V3(s.x,s.y,s.z));g.add(sp)});
+  pts.forEach((p,i)=>{const v=V3(p.x,p.y,zs[i]);const pst=new THREE.Mesh(new THREE.CylinderGeometry(rad*.6,rad*.6,Math.max(v.y,.01),8),new THREE.MeshLambertMaterial({color:0x1f2326}));pst.position.set(v.x,v.y/2,v.z);g.add(pst)});
+  box.expandByPoint(new THREE.Vector3(box.min.x,0,box.min.z));if(resetView)fitCam(box);
+  const sg=segs.filter(x=>x.deg!=null);t3info=known.length?`高低差 ${(Math.max(...zs)-zmin).toFixed(1)}m`+(sg.length?`　最大 上り${Math.max(0,...sg.map(x=>x.deg)).toFixed(1)}° 下り${Math.max(0,...sg.map(x=>-x.deg)).toFixed(1)}°`:''):'高さ未入力（平らに表示）';updStat()}
+function fitCam(box){const {cam,oc}=T3;const c=box.getCenter(new THREE.Vector3()),sz=box.getSize(new THREE.Vector3());const R0=1.5*Math.max(sz.x,sz.z,sz.y*2,10)/Math.min(1,Math.max(.45,cam.aspect));
+  oc.target.copy(c);cam.position.set(c.x+R0*.55,c.y+R0*.6,c.z+R0*.85);cam.near=R0/500;cam.far=R0*50;cam.updateProjectionMatrix();oc.update()}
 let tt=0;function toast(m){const t=$('toast');t.textContent=m;t.style.opacity=1;clearTimeout(tt);tt=setTimeout(()=>t.style.opacity=0,2600)}
 async function boot(){const s=await get('project');if(s&&s.drawing&&s.drawing.src){P=s;try{img=await loadImg(s.drawing.src);fit()}catch(e){img=null}}
   $('empty').hidden=!!img;setMode(img?(P.calib?'draw':'calib'):'pan')}
