@@ -231,6 +231,9 @@ function tap(x,y,h){const p=I(x,y);
   else if(mode==='corner'){if(corners.length>=4)corners=[];corners.push(p);panel();draw()}}
 // ---- 下の操作盤 ----
 const ctxEl=$('ctx');
+// 用紙サイズ（長辺mm）。図面画像の長辺＝用紙の長辺として縮尺から実寸を出す
+const PAPERS=[['auto','PDFの用紙のまま',0],['A0','A0',1189],['A1','A1',841],['A2','A2',594],['A3','A3',420],['A4','A4',297],['B3','B3',515],['B4','B4',364]];
+let lastPaper=null;const paperSel=()=>P.calib&&P.calib.paper||lastPaper||(P.drawing.type==='pdf'?'auto':'A3');
 const MODES={paper:[['pan','移動'],['corner','写真の歪み補正'],['calib','縮尺合わせ'],['draw','ルートを描く'],['list','区間一覧']],map:[['mpan','現場を探す'],['place','図面を地図に合わせる'],['draw','ルートを描く'],['list','区間一覧']]};
 function setMode(m){mode=m;if(m!=='draw')sel=null;
   $('modes').innerHTML=MODES[V].filter(([k])=>k!=='corner'||(P.drawing&&P.drawing.type==='photo'&&!P.drawing.corrected)).map(([k,t])=>`<button data-m="${k}"${k===m?' class="on"':''}>${t}</button>`).join('');
@@ -312,9 +315,12 @@ function panel(){
   if(mode==='calib'){const pdf=P.drawing.type==='pdf';
     ctxEl.innerHTML=`<span class="hint">${c?`設定済み：1m = ${(1/c.mPerPx).toFixed(1)}px。`:''}長さが分かる2点（寸法線・スケールバーなど）をタップして実寸を入力。</span>`+
     (calibPts.length===2?`<label>A–B の実寸 <input id="cm" type="number" inputmode="decimal" step="any" placeholder="m"> m</label><button class="pri" id="cok">決定</button>`:`<span>${calibPts.length}/2 点</span>`)+
-    (pdf?`<label>または縮尺 1/<input id="sc" type="number" inputmode="numeric" placeholder="500"></label><button id="sok">縮尺で設定</button>`:'');
+    `<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;width:100%"><span>または数字で：</span><select id="pp">${PAPERS.filter(([k])=>k!=='auto'||pdf).map(([k,t])=>`<option value="${k}"${k===paperSel()?' selected':''}>${t}</option>`).join('')}</select><label>縮尺 1/<input id="sc" type="number" inputmode="numeric" placeholder="1000" value="${c&&c.n||''}"></label><button id="sok">縮尺で設定</button></div>`+
+    (P.drawing.type==='photo'&&!P.drawing.corrected?'<span class="warn" style="width:100%">写真は先に「写真の歪み補正」で用紙の四隅を合わせると、用紙サイズから正しく計算できます。</span>':'');
     if($('cok'))$('cok').onclick=()=>{const m=parseFloat($('cm').value);const[a,b]=calibPts;const px=Math.hypot(a.x-b.x,a.y-b.y);if(!(m>0)||!px)return toast('実寸を入れてください');P.calib={mPerPx:m/px,how:'2点',a,b,m};if(P.geo)P.geo.s=P.calib.mPerPx;calibPts=[];save();toast('縮尺を設定しました');setMode('draw')};
-    if($('sok'))$('sok').onclick=()=>{const n=parseFloat($('sc').value);if(!(n>0))return toast('縮尺を入れてください');P.calib={mPerPx:P.drawing.mmPerPx*n/1000,how:'1/'+n};if(P.geo)P.geo.s=P.calib.mPerPx;save();toast('縮尺 1/'+n+' で設定しました（印刷時の縮尺）');setMode('draw')}}
+    if($('sok'))$('sok').onclick=()=>{const n=parseFloat($('sc').value);if(!(n>0))return toast('縮尺を入れてください');const pp=$('pp').value;lastPaper=pp;
+      let mpp;if(pp==='auto')mpp=P.drawing.mmPerPx*n/1000;else{const mm=PAPERS.find(x=>x[0]===pp)[2];mpp=mm*n/1000/Math.max(P.drawing.w,P.drawing.h)}
+      P.calib={mPerPx:mpp,how:(pp==='auto'?'PDF':pp)+' 1/'+n,paper:pp,n};if(P.geo)P.geo.s=mpp;save();toast((pp==='auto'?'':pp+'で')+'縮尺 1/'+n+' を設定しました');setMode('draw')}}
   if(mode==='mpan'){ctxEl.innerHTML=`<input id="q" placeholder="住所・地名 または 緯度,経度" style="flex:1 1 12em;width:auto"><button id="qb">検索</button><button id="gps">${gpsW!=null?'現在地 ON':'現在地'}</button>${opa()}`;
     $('qb').onclick=search;$('q').onkeydown=e=>{if(e.key==='Enter')search()};$('gps').onclick=toggleGps;bindOpa()}
   if(mode==='place'){ctxEl.innerHTML=`<span class="hint">1本指で図面を移動、2本指で回転・拡大。道や建物を航空写真に合わせます。</span>${c?`<label><input id="lk" type="checkbox"${lockS?' checked':''} style="width:auto;min-height:0"> 縮尺を固定</label>`:''}${opa()}<button class="pri" id="pdone">完了</button>`;
