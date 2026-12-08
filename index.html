@@ -104,7 +104,7 @@ const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'
 // project.drawing: 図面画像 / calib: 縮尺（mPerPx）/ routes: [{id,name,kind,points:[{x,y,z}]}]
 // x,y は図面画像のピクセル座標、z は高さ(m, 未入力は null)。メートル座標は toM() で得る。
 let V='paper', map=null, P=blank(), img=null, mode='pan', sel=null, calibPts=[], corners=[], view={s:1,tx:0,ty:0};
-function blank(){return {v:1,drawing:null,calib:null,geo:null,routes:[{id:uid(),name:'図面ルート1',kind:'drawing',points:[]}],cur:0,anchor:null}}
+function blank(){return {v:1,drawing:null,calib:null,geo:null,contours:[],routes:[{id:uid(),name:'図面ルート1',kind:'drawing',points:[]}],cur:0,anchor:null}}
 function uid(){return Math.random().toString(36).slice(2,9)}
 const R=()=>P.routes[P.cur];
 const toM=p=>({x:p.x*P.calib.mPerPx,y:p.y*P.calib.mPerPx,z:p.z});
@@ -120,7 +120,16 @@ function resize(){const d=devicePixelRatio||1;cv.width=stage.clientWidth*d;cv.he
 new ResizeObserver(resize).observe(stage);
 const S=p=>({x:p.x*view.s+view.tx,y:p.y*view.s+view.ty});
 const I=(x,y)=>({x:(x-view.tx)/view.s,y:(y-view.ty)/view.s});
-function interpZ(pts){ // 高さ未入力の点は前後の入力済みの点から水平距離で直線補間
+// ---- 等高線から地形（標高）を求める ----
+// P.contours=[{z, points:[{x,y}]}]（図面ピクセル座標）。1点だけのものは標高点。
+function distPoly(x,y,ps){if(ps.length===1)return Math.hypot(x-ps[0].x,y-ps[0].y);let best=1e18;
+  for(let i=1;i<ps.length;i++){const a=ps[i-1],b=ps[i];const dx=b.x-a.x,dy=b.y-a.y,L=dx*dx+dy*dy;let t=L?((x-a.x)*dx+(y-a.y)*dy)/L:0;t=Math.max(0,Math.min(1,t));const d=Math.hypot(x-a.x-t*dx,y-a.y-t*dy);if(d<best)best=d}return best}
+const hasTerr=()=>!!(P.contours&&P.contours.length);
+function heightAt(x,y){ // 一番近い等高線と、それと標高が違う一番近い等高線の間を距離で直線補間
+  const cs=P.contours;if(!cs||!cs.length)return null;const ds=cs.map(c=>({z:c.z,d:distPoly(x,y,c.points)})).sort((a,b)=>a.d-b.d);
+  const A=ds[0];if(A.d<.5)return A.z;const B=ds.find(q=>q.z!==A.z);if(!B)return A.z;return A.z+(B.z-A.z)*A.d/(A.d+B.d)}
+function interpZ(pts){ // 高さ未入力の点: 等高線があれば地形から、なければ前後の入力済みの点から水平距離で直線補間
+  if(hasTerr())return pts.map(p=>p.z!=null?p.z:heightAt(p.x,p.y));
   const d=[0];for(let i=1;i<pts.length;i++)d.push(d[i-1]+Math.hypot(pts[i].x-pts[i-1].x,pts[i].y-pts[i-1].y));
   return pts.map((p,i)=>{if(p.z!=null)return p.z;let a=i,b=i;while(a>=0&&pts[a].z==null)a--;while(b<pts.length&&pts[b].z==null)b++;
     if(a<0||b>=pts.length)return null;return pts[a].z+(pts[b].z-pts[a].z)*(d[i]-d[a])/((d[b]-d[a])||1)})}
@@ -133,6 +142,9 @@ function draw(){
   const d=devicePixelRatio||1;ctx.setTransform(d,0,0,d,0,0);ctx.clearRect(0,0,cv.width,cv.height);
   if(!img)return;
   ctx.save();ctx.translate(view.tx,view.ty);ctx.scale(view.s,view.s);ctx.imageSmoothingQuality='high';ctx.drawImage(img,0,0);ctx.restore();
+  (P.contours||[]).forEach(c=>{const sp=c.points.map(S);if(sp.length>1)line(sp,'#1e6fd9',mode==='contour'?3:2);else{ctx.beginPath();ctx.arc(sp[0].x,sp[0].y,5,0,7);ctx.fillStyle='#1e6fd9';ctx.fill()}
+    if(mode==='contour'||mode==='3d'){ctx.fillStyle='#1e6fd9';ctx.font='bold 13px sans-serif';ctx.textAlign='left';ctx.textBaseline='bottom';ctx.fillText(c.z+'m',sp[0].x+7,sp[0].y-5)}});
+  if(mode==='contour'&&cDraft.length){const sp=cDraft.map(S);line(sp,'#1e6fd9',3,[8,5]);sp.forEach(p=>{ctx.beginPath();ctx.arc(p.x,p.y,5,0,7);ctx.fillStyle='#fff';ctx.fill();ctx.strokeStyle='#1e6fd9';ctx.lineWidth=2;ctx.stroke()})}
   P.routes.forEach((r,ri)=>drawRoute(r,ri===P.cur));
   if(mode==='calib'){const pts=calibPts;pts.forEach((p,i)=>mark(S(p),'#00b4ff',i?'B':'A'));if(pts.length===2){line(pts.map(S),'#00b4ff',3,[8,6])}}
   if(mode==='corner'){corners.forEach((p,i)=>mark(S(p),'#00e07a',String(i+1)));if(corners.length>1){const q=corners.length===4?order(corners):corners;line(q.map(S).concat(corners.length===4?[S(q[0])]:[]),'#00e07a',2,[6,5])}}
@@ -227,17 +239,19 @@ function up(e){if(!ptrs.has(e.pointerId))return;ptrs.delete(e.pointerId);if(!g0)
 stage.addEventListener('pointerup',up);stage.addEventListener('pointercancel',up);
 stage.addEventListener('wheel',e=>{if(!img||mode==='3d'||V==='map')return;e.preventDefault();const k=Math.exp(-e.deltaY/400);const ix=(e.offsetX-view.tx)/view.s,iy=(e.offsetY-view.ty)/view.s;view.s*=k;view.tx=e.offsetX-ix*view.s;view.ty=e.offsetY-iy*view.s;draw()},{passive:false});
 function hit(x,y){const pts=R().points;let b=-1,bd=24;pts.forEach((p,i)=>{const s=S(p);const d=Math.hypot(s.x-x,s.y-y);if(d<bd){bd=d;b=i}});return b}
+let cDraft=[],cZ=null,cStep=5;
 let hist=[];const snap=()=>{hist.push(JSON.stringify(R().points));if(hist.length>100)hist.shift()};
 function tap(x,y,h){const p=I(x,y);
   if(mode==='draw'){if(h>=0){sel=h}else{snap();R().points.push({x:p.x,y:p.y,z:null});sel=R().points.length-1;save()}panel();draw()}
   else if(mode==='calib'){if(calibPts.length>=2)calibPts=[];calibPts.push(p);panel();draw()}
-  else if(mode==='corner'){if(corners.length>=4)corners=[];corners.push(p);panel();draw()}}
+  else if(mode==='corner'){if(corners.length>=4)corners=[];corners.push(p);panel();draw()}
+  else if(mode==='contour'){cDraft.push(p);panel();draw()}}
 // ---- 下の操作盤 ----
 const ctxEl=$('ctx');
 // 用紙サイズ（長辺mm）。図面画像の長辺＝用紙の長辺として縮尺から実寸を出す
 const PAPERS=[['auto','PDFの用紙のまま',0],['A0','A0',1189],['A1','A1',841],['A2','A2',594],['A3','A3',420],['A4','A4',297],['B3','B3',515],['B4','B4',364]];
 let lastPaper=null;const paperSel=()=>P.calib&&P.calib.paper||lastPaper||(P.drawing.type==='pdf'?'auto':'A3');
-const MODES={paper:[['pan','移動'],['corner','写真の歪み補正'],['calib','縮尺合わせ'],['draw','ルートを描く'],['3d','3D'],['list','区間一覧']],map:[['mpan','現場を探す'],['place','図面を地図に合わせる'],['draw','ルートを描く'],['3d','3D'],['list','区間一覧']]};
+const MODES={paper:[['pan','移動'],['corner','写真の歪み補正'],['calib','縮尺合わせ'],['contour','等高線'],['draw','ルートを描く'],['3d','3D'],['list','区間一覧']],map:[['mpan','現場を探す'],['place','図面を地図に合わせる'],['draw','ルートを描く'],['3d','3D'],['list','区間一覧']]};
 function setMode(m){mode=m;if(m!=='draw')sel=null;
   $('modes').innerHTML=MODES[V].filter(([k])=>k!=='corner'||(P.drawing&&P.drawing.type==='photo'&&!P.drawing.corrected)).map(([k,t])=>`<button data-m="${k}"${k===m?' class="on"':''}>${t}</button>`).join('');
   $('vbtn').hidden=!img;$('vbtn').textContent=V==='map'?'図面で見る':'地図で見る';$('vbtn').classList.toggle('on',V==='map');
@@ -328,6 +342,12 @@ function panel(){
     $('qb').onclick=search;$('q').onkeydown=e=>{if(e.key==='Enter')search()};$('gps').onclick=toggleGps;bindOpa()}
   if(mode==='place'){ctxEl.innerHTML=`<span class="hint">1本指で図面を移動、2本指で回転・拡大。道や建物を航空写真に合わせます。</span>${c?`<label><input id="lk" type="checkbox"${lockS?' checked':''} style="width:auto;min-height:0"> 縮尺を固定</label>`:''}${opa()}<button class="pri" id="pdone">完了</button>`;
     if($('lk'))$('lk').onchange=e=>{lockS=e.target.checked};bindOpa();$('pdone').onclick=()=>setMode(P.calib?'draw':'mpan')}
+  if(mode==='contour'){const n=(P.contours||[]).length;
+    ctxEl.innerHTML=`<span class="hint">標高を決めて、図面の等高線に沿ってタップ（${cDraft.length}点）。1点だけなら標高点になります。登録済み ${n} 本。</span><label>標高 <input id="cz" type="number" inputmode="decimal" step="any" value="${cZ??''}" placeholder="m"> m</label><button id="czm">－</button><button id="czp">＋</button><label>間隔 <select id="cs">${[1,2,5,10].map(v=>`<option${v===cStep?' selected':''}>${v}</option>`).join('')}</select> m</label><button class="pri" id="cok2"${cDraft.length?'':' disabled'}>この線を確定</button><button id="cub"${cDraft.length?'':' disabled'}>1点戻す</button><button id="cdl"${n?'':' disabled'}>最後の線を消す</button>`;
+    $('cz').onchange=e=>{const v=e.target.value.trim();cZ=v===''?null:parseFloat(v)};$('cs').onchange=e=>{cStep=+e.target.value};
+    $('czm').onclick=()=>{cZ=(cZ??0)-cStep;$('cz').value=cZ};$('czp').onclick=()=>{cZ=(cZ??0)+cStep;$('cz').value=cZ};
+    $('cok2').onclick=()=>{if(cZ==null||isNaN(cZ))return toast('標高を入れてください');if(!P.contours)P.contours=[];P.contours.push({z:cZ,points:cDraft});cDraft=[];save();toast(cZ+'m の等高線を登録しました');panel();draw()};
+    $('cub').onclick=()=>{cDraft.pop();panel();draw()};$('cdl').onclick=()=>{P.contours.pop();save();panel();draw()};return}
   if(mode==='3d'){ctxEl.innerHTML=!c?'<span class="hint">先に縮尺を設定してください。</span>':`<span class="hint">1本指で回転、2本指で拡大・移動。色の切れ目が3mのレール1本です。</span><label>高さの強調 <select id="ex">${[1,2,3,5].map(v=>`<option value="${v}"${v===ex3?' selected':''}>${v}倍</option>`).join('')}</select></label><label><input id="pl" type="checkbox"${plane3?' checked':''} style="width:auto;min-height:0"> 図面を表示</label><button id="rv">視点を戻す</button>`;
     if(c){$('ex').onchange=e=>{ex3=+e.target.value;build3d(true)};$('pl').onchange=e=>{plane3=e.target.checked;build3d(false)};$('rv').onclick=()=>build3d(true)}return}
   if(mode==='draw'&&V==='map'&&!P.geo){ctxEl.innerHTML='<span class="hint">先に「図面を地図に合わせる」で図面の位置を決めてください。</span>';return}
@@ -352,7 +372,7 @@ function loadScript(u){return new Promise((ok,ng)=>{const e=document.createEleme
 async function show3d(){if(!P.calib)return;try{if(!window.THREE)await loadScript(THREE_URL);if(!THREE.OrbitControls)await loadScript(ORBIT_URL)}catch(e){toast(e.message);return}
   if(!T3){const el=$('v3');let rd;try{rd=new THREE.WebGLRenderer({antialias:true,alpha:true})}catch(e){toast('この端末では3D表示が使えません');return}
     rd.setPixelRatio(Math.min(devicePixelRatio||1,2));el.appendChild(rd.domElement);const sc=new THREE.Scene();const cam=new THREE.PerspectiveCamera(50,1,.5,20000);
-    sc.add(new THREE.HemisphereLight(0xffffff,0x667755,.9));const dl=new THREE.DirectionalLight(0xffffff,.6);dl.position.set(1,2,1.5);sc.add(dl);
+    sc.add(new THREE.HemisphereLight(0xffffff,0x667755,.55));const dl=new THREE.DirectionalLight(0xffffff,.85);dl.position.set(-1,1.6,.8);sc.add(dl);
     const oc=new THREE.OrbitControls(cam,rd.domElement);oc.enableDamping=true;oc.maxPolarAngle=Math.PI*.495;oc.screenSpacePanning=true;
     const g=new THREE.Group();sc.add(g);T3={rd,sc,cam,oc,g,el,tex:null,texSrc:null};
     new ResizeObserver(()=>{const w=el.clientWidth,h=el.clientHeight;if(!w||!h)return;rd.setSize(w,h,false);cam.aspect=w/h;cam.updateProjectionMatrix()}).observe(el);
@@ -362,32 +382,39 @@ function build3d(resetView){if(!T3||!P.calib)return;const {g,cam,oc}=T3;while(g.
   const r=R(),pts=r.points,m=P.calib.mPerPx;const zi=interpZ(pts);const known=zi.filter(v=>v!=null);
   // 両端の未入力は一番近い入力済みの高さ、全部未入力なら0
   const zs=zi.map((v,i)=>{if(v!=null)return v;if(!known.length)return 0;let a=i;while(a>=0&&zi[a]==null)a--;if(a>=0)return zi[a];let b=i;while(zi[b]==null)b++;return zi[b]});
-  const zmin=known.length?Math.min(...zs):0;
+  const terr=hasTerr();let zmin=known.length?Math.min(...zs):0;if(terr)zmin=Math.min(zmin,...P.contours.map(c=>c.z));
+  const LIFT=terr?.6:0,gH=(x,y)=>terr?heightAt(x,y):zmin;
   const W=P.drawing.w*m,H=P.drawing.h*m;let cx=W/2,cy=H/2;if(pts.length){cx=pts.reduce((a,p)=>a+p.x,0)/pts.length*m;cy=pts.reduce((a,p)=>a+p.y,0)/pts.length*m}
   const V3=(x,y,z)=>new THREE.Vector3(x*m-cx,(z-zmin)*ex3,y*m-cy);
   // 図面を地面に
   if(plane3){if(T3.texSrc!==P.drawing.src){T3.tex&&T3.tex.dispose();T3.tex=new THREE.TextureLoader().load(P.drawing.src);T3.texSrc=P.drawing.src;T3.tex.anisotropy=4}
-    const pm=new THREE.Mesh(new THREE.PlaneGeometry(W,H),new THREE.MeshBasicMaterial({map:T3.tex,transparent:true,opacity:.85,side:THREE.DoubleSide}));pm.rotation.x=-Math.PI/2;pm.position.set(W/2-cx,-.05,H/2-cy);g.add(pm)}
+    let pm;if(terr){const nx=Math.max(8,Math.round(90*Math.min(1,W/H))),ny=Math.max(8,Math.round(90*Math.min(1,H/W)));const geo=new THREE.PlaneGeometry(W,H,nx,ny),pa=geo.attributes.position;
+        for(let k=0;k<pa.count;k++){const x=pa.getX(k),y=pa.getY(k);pa.setZ(k,(heightAt((x+W/2)/m,(H/2-y)/m)-zmin)*ex3)}geo.rotateX(-Math.PI/2);geo.computeVertexNormals();
+        pm=new THREE.Mesh(geo,new THREE.MeshLambertMaterial({map:T3.tex,side:THREE.DoubleSide}));pm.position.set(W/2-cx,-.05,H/2-cy)}
+      else{pm=new THREE.Mesh(new THREE.PlaneGeometry(W,H),new THREE.MeshBasicMaterial({map:T3.tex,transparent:true,opacity:.85,side:THREE.DoubleSide}));pm.rotation.x=-Math.PI/2;pm.position.set(W/2-cx,-.05,H/2-cy)}g.add(pm)}
   else{const gr=new THREE.GridHelper(Math.max(W,H),Math.max(2,Math.round(Math.max(W,H)/10)),0x8899aa,0xc5ced6);gr.position.set(W/2-cx,-.05,H/2-cy);g.add(gr)}
+  if(terr)P.contours.forEach(c=>{if(c.points.length<2)return;const vs=[];c.points.forEach((p,k)=>{if(k){const a=c.points[k-1];const n=Math.ceil(Math.hypot(p.x-a.x,p.y-a.y)*m/2);for(let j=1;j<=n;j++){const x=a.x+(p.x-a.x)*j/n,y=a.y+(p.y-a.y)*j/n;vs.push(V3(x,y,heightAt(x,y)+.15/ex3))}}else vs.push(V3(p.x,p.y,c.z+.15/ex3))});
+    g.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(vs),new THREE.LineBasicMaterial({color:0x1e6fd9})))});
   t3info='';if(pts.length<2){if(resetView)fitCam(new THREE.Box3(new THREE.Vector3(-W/2,0,-H/2),new THREE.Vector3(W/2,10,H/2)));return}
   // 3mごとに区切った点列
   const segs=segInfo(pts),seq=[{x:pts[0].x,y:pts[0].y,z:zs[0],tick:false,ng:false}];let cum=0,nt=1;
   segs.forEach(sg=>{const a=pts[sg.i-1],b=pts[sg.i],za=zs[sg.i-1],zb=zs[sg.i];const dh=Math.hypot(b.x-a.x,b.y-a.y)*m,L=Math.hypot(dh,zb-za)||0;const deg=dh?Math.atan2(zb-za,dh)*180/Math.PI:0;const ng=deg>UP_MAX||deg<-DOWN_MAX;
-    while(L&&nt*RAIL<=cum+L+1e-9){const f=(nt*RAIL-cum)/L;seq.push({x:a.x+(b.x-a.x)*f,y:a.y+(b.y-a.y)*f,z:za+(zb-za)*f,tick:true,ng});nt++}
+    const man=a.z!=null&&b.z!=null;while(L&&nt*RAIL<=cum+L+1e-9){const f=(nt*RAIL-cum)/L,x=a.x+(b.x-a.x)*f,y=a.y+(b.y-a.y)*f;seq.push({x,y,z:terr&&!man?heightAt(x,y):za+(zb-za)*f,tick:true,ng});nt++}
     const last=seq[seq.length-1];if(Math.hypot(last.x-b.x,last.y-b.y)*m>1e-3)seq.push({x:b.x,y:b.y,z:zb,tick:false,ng});else last.ng=last.ng||ng;cum+=L});
+  let upM=0,dnM=0;for(let i=1;i<seq.length;i++){const a=seq[i-1],b=seq[i];const dh=Math.hypot(b.x-a.x,b.y-a.y)*m;if(dh<.05)continue;const deg=Math.atan2(b.z-a.z,dh)*180/Math.PI;upM=Math.max(upM,deg);dnM=Math.max(dnM,-deg);if(terr)b.ng=deg>UP_MAX||deg<-DOWN_MAX}
   const cols=[0xff6a13,0xfff1e6],box=new THREE.Box3();let piece=0;const up=new THREE.Vector3(0,1,0);
   const rad=Math.max(.12,Math.min(.6,cum/400));
-  for(let i=1;i<seq.length;i++){const A=V3(seq[i-1].x,seq[i-1].y,seq[i-1].z),B=V3(seq[i].x,seq[i].y,seq[i].z);const d=B.clone().sub(A),len=d.length();if(len<1e-4){if(seq[i].tick)piece++;continue}
+  for(let i=1;i<seq.length;i++){const A=V3(seq[i-1].x,seq[i-1].y,seq[i-1].z+LIFT),B=V3(seq[i].x,seq[i].y,seq[i].z+LIFT);const d=B.clone().sub(A),len=d.length();if(len<1e-4){if(seq[i].tick)piece++;continue}
     const cyl=new THREE.Mesh(new THREE.CylinderGeometry(rad,rad,len,8),new THREE.MeshLambertMaterial({color:seq[i].ng?0xff2a2a:cols[piece%2]}));cyl.position.copy(A).add(B).multiplyScalar(.5);cyl.quaternion.setFromUnitVectors(up,d.normalize());g.add(cyl);box.expandByPoint(A);box.expandByPoint(B);
-    if(seq[i].tick){piece++;const pst=new THREE.Mesh(new THREE.CylinderGeometry(rad*.35,rad*.35,Math.max(B.y,.01),6),new THREE.MeshLambertMaterial({color:0x56616a}));pst.position.set(B.x,B.y/2,B.z);g.add(pst)}}
-  [[0,0x2fbf71],[seq.length-1,0xff6a13]].forEach(([k,c])=>{const s=seq[k];const sp=new THREE.Mesh(new THREE.SphereGeometry(rad*3,16,12),new THREE.MeshLambertMaterial({color:c}));sp.position.copy(V3(s.x,s.y,s.z));g.add(sp)});
-  pts.forEach((p,i)=>{const v=V3(p.x,p.y,zs[i]);const pst=new THREE.Mesh(new THREE.CylinderGeometry(rad*.6,rad*.6,Math.max(v.y,.01),8),new THREE.MeshLambertMaterial({color:0x1f2326}));pst.position.set(v.x,v.y/2,v.z);g.add(pst)});
+    if(seq[i].tick){piece++;const by=(gH(seq[i].x,seq[i].y)-zmin)*ex3,hh=Math.max(B.y-by,.01);const pst=new THREE.Mesh(new THREE.CylinderGeometry(rad*.35,rad*.35,hh,6),new THREE.MeshLambertMaterial({color:0x56616a}));pst.position.set(B.x,by+hh/2,B.z);g.add(pst)}}
+  [[0,0x2fbf71],[seq.length-1,0xff6a13]].forEach(([k,c])=>{const s=seq[k];const sp=new THREE.Mesh(new THREE.SphereGeometry(rad*3,16,12),new THREE.MeshLambertMaterial({color:c}));sp.position.copy(V3(s.x,s.y,s.z+LIFT));g.add(sp)});
+  pts.forEach((p,i)=>{const v=V3(p.x,p.y,zs[i]+LIFT);const by=(gH(p.x,p.y)-zmin)*ex3,hh=Math.max(v.y-by,.01);const pst=new THREE.Mesh(new THREE.CylinderGeometry(rad*.6,rad*.6,hh,8),new THREE.MeshLambertMaterial({color:0x1f2326}));pst.position.set(v.x,by+hh/2,v.z);g.add(pst)});
   box.expandByPoint(new THREE.Vector3(box.min.x,0,box.min.z));if(resetView)fitCam(box);
-  const sg=segs.filter(x=>x.deg!=null);t3info=known.length?`高低差 ${(Math.max(...zs)-zmin).toFixed(1)}m`+(sg.length?`　最大 上り${Math.max(0,...sg.map(x=>x.deg)).toFixed(1)}° 下り${Math.max(0,...sg.map(x=>-x.deg)).toFixed(1)}°`:''):'高さ未入力（平らに表示）';updStat()}
+  const sg=segs.filter(x=>x.deg!=null);const zz=seq.map(q=>q.z);t3info=(known.length||terr)?`高低差 ${(Math.max(...zz)-Math.min(...zz)).toFixed(1)}m　最大 上り${upM.toFixed(1)}° 下り${dnM.toFixed(1)}°`+(terr?'（等高線から）':''):'高さ未入力（平らに表示）';updStat()}
 function fitCam(box){const {cam,oc}=T3;const c=box.getCenter(new THREE.Vector3()),sz=box.getSize(new THREE.Vector3());const R0=1.5*Math.max(sz.x,sz.z,sz.y*2,10)/Math.min(1,Math.max(.45,cam.aspect));
   oc.target.copy(c);cam.position.set(c.x+R0*.55,c.y+R0*.6,c.z+R0*.85);cam.near=R0/500;cam.far=R0*50;cam.updateProjectionMatrix();oc.update()}
 let tt=0;function toast(m){const t=$('toast');t.textContent=m;t.style.opacity=1;clearTimeout(tt);tt=setTimeout(()=>t.style.opacity=0,2600)}
-async function boot(){const s=await get('project');if(s&&s.drawing&&s.drawing.src){P=s;try{img=await loadImg(s.drawing.src);fit()}catch(e){img=null}}
+async function boot(){const s=await get('project');if(s&&s.drawing&&s.drawing.src){P=s;if(!P.contours)P.contours=[];try{img=await loadImg(s.drawing.src);fit()}catch(e){img=null}}
   $('empty').hidden=!!img;setMode(img?(P.calib?'draw':'calib'):'pan')}
 boot();
 }
