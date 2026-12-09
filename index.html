@@ -3,6 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#1f2326">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="ルート作図">
+<link rel="apple-touch-icon" href="icon-192.png">
 <title>モノレール ルート作図</title>
 <meta name="claude:search" content="図面のPDFやスマホで撮った図面写真を読み込み、縮尺を合わせてモノレールのルートを指でなぞって描き、航空写真に重ねたり3Dで見たりできるスマホ向けの作図ツール。3mごとのレール区切りの目盛り、全長とレール本数、各点の高さから勾配を表示する。写真は四隅をタップして台形補正できる。">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -69,7 +75,7 @@ footer{background:var(--panel);color:#fff;padding:8px 10px calc(8px + env(safe-a
 <header>
   <h1>モノレール ルート作図</h1>
   <button id="vbtn" hidden>地図で見る</button>
-  <label class="btn" title="PDFまたは写真を開く">図面を開く<input id="file" type="file" accept="application/pdf,image/*"></label>
+  <label class="btn" title="PDFまたは写真を開く">図面を開く<input id="file" type="file" accept="application/pdf,image/*,.json,application/json"></label>
 </header>
 <div id="stage">
   <canvas id="cv"></canvas>
@@ -79,9 +85,10 @@ footer{background:var(--panel);color:#fff;padding:8px 10px calc(8px + env(safe-a
     <h2>図面を読み込んで<br>ルートをなぞる</h2>
     <p>PDFの図面、または現場で撮った図面の写真を開きます。縮尺を合わせると、3mごとのレール区切りと全長が出ます。</p>
     <div class="row">
-      <label class="btn" style="background:var(--acc);border-color:var(--acc);color:#1b1000;font-weight:700">PDF・写真を開く<input id="file2" type="file" accept="application/pdf,image/*"></label>
+      <label class="btn" style="background:var(--acc);border-color:var(--acc);color:#1b1000;font-weight:700">PDF・写真を開く<input id="file2" type="file" accept="application/pdf,image/*,.json,application/json"></label>
       <button id="sample">サンプル図面で試す</button>
     </div>
+    <p><a href="guide.html" style="color:inherit">使い方を見る</a></p>
   </div>
   <div id="stat" hidden></div>
   <div id="toast"></div>
@@ -246,6 +253,7 @@ function updStat(){const st=$('stat');if(!img){st.hidden=true;return}st.hidden=f
   const t=totals(R());st.innerHTML=(mode==='3d'&&t3info?`<span>${esc(t3info)}</span><br>`:'')+`${esc(R().name)}　全長 <b>${t.L.toFixed(1)}</b> m　レール <b>${t.n}</b> 本（3m）`+(t.ng?`<br><span style="color:#ff8a7a">勾配オーバー ${t.ng} 区間</span>`:'')}
 // ---- 図面の読み込み ----
 async function loadFile(f){if(!f)return;busy(1);try{
+  if(/\.json$/i.test(f.name)||f.type==='application/json'){await importProject(await f.text());busy(0);return}
   if(f.type==='application/pdf'||/\.pdf$/i.test(f.name)){
     const buf=await f.arrayBuffer();const pdf=await pdfjsLib.getDocument({data:buf}).promise;
     let pg=1;if(pdf.numPages>1){busy(0);pg=await askPage(pdf.numPages);busy(1)}
@@ -262,6 +270,19 @@ async function loadFile(f){if(!f)return;busy(1);try{
     c.getContext('2d').drawImage(im,0,0,c.width,c.height);await setDrawing(c.toDataURL('image/jpeg',.88),{type:'photo',name:f.name});
     toast('写真が斜めなら「写真の歪み補正」をどうぞ');
   }}catch(e){toast('読み込めませんでした: '+e.message)}busy(0)}
+// ---- 共有ファイル（図面＋ルート一式） ----
+async function shareProject(){if(!P.drawing)return;const base=(P.drawing.name||'現場').replace(/\.[^.]+$/,'').replace(/[\\/:*?"<>|]/g,'_');
+  const file=new File([JSON.stringify({app:'monorail-route',v:1,saved:new Date().toISOString(),project:P})],base+'_ルート.json',{type:'application/json'});
+  try{if(navigator.canShare&&navigator.canShare({files:[file]})){await navigator.share({files:[file],title:base+' のモノレールルート'});return}}catch(e){if(e&&e.name==='AbortError')return}
+  const a=document.createElement('a');a.href=URL.createObjectURL(file);a.download=file.name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},2000);toast('共有ファイルを保存しました。LINEなどで送ってください')}
+async function importProject(text){let o;try{o=JSON.parse(text)}catch(e){throw new Error('ファイルを読めません')}
+  const q=o&&o.app==='monorail-route'?o.project:null;if(!q||!q.drawing||typeof q.drawing.src!=='string'||!/^data:image\/(jpeg|png);base64,/.test(q.drawing.src)||!Array.isArray(q.routes))throw new Error('このアプリの共有ファイルではありません');
+  const num=v=>typeof v==='number'&&isFinite(v);
+  q.routes=q.routes.filter(r=>r&&Array.isArray(r.points)).map(r=>({id:String(r.id||uid()),name:String(r.name||'ルート').slice(0,40),kind:r.kind==='recommended'?'recommended':'drawing',points:r.points.filter(p=>p&&num(p.x)&&num(p.y)).map(p=>({x:p.x,y:p.y,z:num(p.z)?p.z:null}))}));
+  if(!q.routes.length)q.routes=[{id:uid(),name:'図面ルート1',kind:'drawing',points:[]}];
+  q.contours=Array.isArray(q.contours)?q.contours.filter(c=>c&&num(c.z)&&Array.isArray(c.points)).map(c=>({z:c.z,auto:!!c.auto,points:c.points.filter(p=>p&&num(p.x)&&num(p.y)).map(p=>({x:p.x,y:p.y}))})).filter(c=>c.points.length):[];
+  if(q.calib&&!num(q.calib.mPerPx))q.calib=null;if(q.geo&&!['lat','lng','s','r'].every(k=>num(q.geo[k])))q.geo=null;q.cur=Math.min(Math.max(0,q.cur|0),q.routes.length-1);
+  img=await loadImg(q.drawing.src);P=q;P.drawing.w=img.width;P.drawing.h=img.height;$('empty').hidden=true;toView('paper');fit();save();setMode(P.calib?'draw':'calib');toast('共有ファイルを開きました')}
 function loadImg(u){return new Promise((ok,ng)=>{const i=new Image();i.onload=()=>ok(i);i.onerror=()=>ng(new Error('画像を開けません'));i.src=u})}
 async function setDrawing(url,meta){
   const hasPts=P.routes.some(r=>r.points.length);
@@ -328,7 +349,7 @@ const ctxEl=$('ctx');
 // 用紙サイズ（長辺mm）。図面画像の長辺＝用紙の長辺として縮尺から実寸を出す
 const PAPERS=[['auto','PDFの用紙のまま',0],['A0','A0',1189],['A1','A1',841],['A2','A2',594],['A3','A3',420],['A4','A4',297],['B3','B3',515],['B4','B4',364]];
 let lastPaper=null;const paperSel=()=>P.calib&&P.calib.paper||lastPaper||(P.drawing.type==='pdf'?'auto':'A3');
-const MODES={paper:[['pan','移動'],['corner','写真の歪み補正'],['calib','縮尺合わせ'],['contour','等高線'],['pick','線を取り込む'],['draw','ルートを描く'],['3d','3D'],['list','区間一覧']],map:[['mpan','現場を探す'],['place','図面を地図に合わせる'],['draw','ルートを描く'],['3d','3D'],['list','区間一覧']]};
+const MODES={paper:[['pan','移動'],['corner','写真の歪み補正'],['calib','縮尺合わせ'],['contour','等高線'],['pick','線を取り込む'],['draw','ルートを描く'],['3d','3D'],['list','一覧・共有']],map:[['mpan','現場を探す'],['place','図面を地図に合わせる'],['draw','ルートを描く'],['3d','3D'],['list','一覧・共有']]};
 function setMode(m){mode=m;if(m!=='draw')sel=null;
   $('modes').innerHTML=MODES[V].filter(([k])=>k!=='corner'||(P.drawing&&P.drawing.type==='photo'&&!P.drawing.corrected)).map(([k,t])=>`<button data-m="${k}"${k===m?' class="on"':''}>${t}</button>`).join('');
   $('vbtn').hidden=!img;$('vbtn').textContent=V==='map'?'図面で見る':'地図で見る';$('vbtn').classList.toggle('on',V==='map');
@@ -441,7 +462,8 @@ function panel(){
     $('undo').onclick=()=>{if(!hist.length)return;r.points=JSON.parse(hist.pop());sel=null;save();panel();draw()}}
   if(mode==='list'){const t=totals(R());
     ctxEl.innerHTML=`<div id="segs">${!c?'<p>縮尺が未設定です。</p>':`<table><tr><th>区間</th><th>水平</th><th>高低差</th><th>勾配</th><th>レール</th></tr>${t.s.map(s=>`<tr><td>${s.i}→${s.i+1}</td><td>${s.dh.toFixed(1)}m</td><td>${s.dz==null?'—':(s.dz>0?'+':'')+s.dz.toFixed(1)+'m'}</td><td class="${s.ng?'ng':s.deg!=null?'okc':''}">${s.deg==null?'高さ未入力':(s.deg>0?'上り ':'下り ')+Math.abs(s.deg).toFixed(1)+'°'}</td><td>${(s.L/RAIL).toFixed(1)}本</td></tr>`).join('')}<tr><td>合計</td><td colspan="3"></td><td><b>${t.n}本</b></td></tr></table><p style="margin:6px 0 0;color:#9aa3a9">勾配の目安: 上り${UP_MAX}°・下り${DOWN_MAX}°まで（赤はオーバー）。高さは数点だけ入れれば、間の点は自動で補間します（≈）。</p>`}</div>
-    <button id="cp">データをコピー</button><button id="clr">図面を閉じる</button>`;
+    <button class="pri" id="shr">共有ファイルを送る</button><button id="cp">データをコピー</button><button id="clr">図面を閉じる</button><a class="btn" href="guide.html" style="text-decoration:none">使い方</a><span class="hint" style="width:100%">共有ファイルには図面・ルート・標高・縮尺がすべて入ります。受け取った人は「図面を開く」でそのファイルを選ぶだけで同じ画面になります。</span>`;
+    $('shr').onclick=shareProject;
     $('cp').onclick=async()=>{const data={calib:P.calib,drawing:{name:P.drawing.name,w:P.drawing.w,h:P.drawing.h},routes:P.routes.map(r=>({...r,points_m:r.points.map(toM)}))};try{await navigator.clipboard.writeText(JSON.stringify(data));toast('コピーしました')}catch(e){toast('コピーできませんでした')}};
     $('clr').onclick=()=>{if($('clr').dataset.k){P=blank();img=null;put('project',null);$('empty').hidden=false;toView('paper');setMode('pan');draw()}else{$('clr').dataset.k=1;$('clr').textContent='本当に閉じる（ルートも消えます）'}}}
 }
@@ -533,6 +555,7 @@ let tt=0;function toast(m){const t=$('toast');t.textContent=m;t.style.opacity=1;
 async function boot(){const s=await get('project');if(s&&s.drawing&&s.drawing.src){P=s;if(!P.contours)P.contours=[];try{img=await loadImg(s.drawing.src);fit()}catch(e){img=null}}
   $('empty').hidden=!!img;setMode(img?(P.calib?'draw':'calib'):'pan')}
 boot();
+if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{});
 }
 </script>
 </body>
