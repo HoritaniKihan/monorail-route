@@ -28,6 +28,7 @@ html,body{height:100%}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Noto Sans JP",system-ui,sans-serif;overflow:hidden;display:flex;flex-direction:column;-webkit-tap-highlight-color:transparent}
 header{background:var(--panel);color:#fff;display:flex;align-items:center;gap:8px;padding:8px 12px}
 header h1{font-size:16px;margin:0;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+@media(max-width:480px){header h1{font-size:0;flex:1}header button,header .btn{padding:0 10px}}
 button,.btn,select,input{font:inherit;font-size:16px}
 button,.btn{min-height:44px;padding:0 14px;border-radius:10px;border:1px solid #3a4146;background:#2b3135;color:#fff;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap}
 button:focus-visible,.btn:focus-within,select:focus-visible,input:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
@@ -50,6 +51,11 @@ button:disabled{opacity:.4}
 #empty .row{display:flex;gap:10px;flex-wrap:wrap;justify-content:center}
 #empty button{color:#fff}
 #stat,#toast,#busy{z-index:3}
+#sheet{position:absolute;inset:0;z-index:4;background:#0009;display:flex;align-items:flex-end;justify-content:center}#sheet[hidden]{display:none}
+.sh{background:#1f2326;color:#fff;width:min(560px,100%);max-height:85%;overflow:auto;border-radius:16px 16px 0 0;padding:14px 14px calc(14px + env(safe-area-inset-bottom))}
+.shh{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;font-size:18px}
+#shb input{font:inherit;font-size:16px;min-height:44px;border-radius:10px;border:1px solid #3a4146;padding:0 10px;width:100%;margin:8px 0}
+.site{display:flex;width:100%;justify-content:space-between;text-align:left;margin:6px 0;min-height:52px}.site small{color:#9aa3a9}
 #stat{position:absolute;left:8px;top:8px;background:rgba(31,35,38,.88);color:#fff;border-radius:10px;padding:6px 10px;font-size:14px;pointer-events:none;max-width:calc(100% - 16px)}
 #stat b{color:var(--acc);font-size:18px}
 footer{background:var(--panel);color:#fff;padding:8px 10px calc(8px + env(safe-area-inset-bottom))}
@@ -74,6 +80,7 @@ footer{background:var(--panel);color:#fff;padding:8px 10px calc(8px + env(safe-a
 <body>
 <header>
   <h1>モノレール ルート作図</h1>
+  <button id="sbtn">現場一覧</button>
   <button id="vbtn" hidden>地図で見る</button>
   <label class="btn" title="PDFまたは写真を開く">図面を開く<input id="file" type="file" accept="application/pdf,image/*,.json,application/json"></label>
 </header>
@@ -87,12 +94,14 @@ footer{background:var(--panel);color:#fff;padding:8px 10px calc(8px + env(safe-a
     <div class="row">
       <label class="btn" style="background:var(--acc);border-color:var(--acc);color:#1b1000;font-weight:700">PDF・写真を開く<input id="file2" type="file" accept="application/pdf,image/*,.json,application/json"></label>
       <button id="sample">サンプル図面で試す</button>
+      <button id="sbtn2" style="background:#fff;color:#1f2326">現場一覧（合言葉）</button>
     </div>
     <p><a href="guide.html" style="color:inherit">使い方を見る</a></p>
   </div>
   <div id="stat" hidden></div>
   <div id="toast"></div>
   <div id="busy">読み込み中…</div>
+  <div id="sheet" hidden><div class="sh"><div class="shh"><b>現場一覧</b><button id="shx">閉じる</button></div><div id="shb"></div></div></div>
 </div>
 <footer>
   <div class="modes" id="modes"></div>
@@ -270,6 +279,24 @@ async function loadFile(f){if(!f)return;busy(1);try{
     c.getContext('2d').drawImage(im,0,0,c.width,c.height);await setDrawing(c.toDataURL('image/jpeg',.88),{type:'photo',name:f.name});
     toast('写真が斜めなら「写真の歪み補正」をどうぞ');
   }}catch(e){toast('読み込めませんでした: '+e.message)}busy(0)}
+// ---- 現場一覧（合言葉で暗号化した図面） ----
+const SITE_DIR='sites/';let siteKeyPass=null;try{siteKeyPass=localStorage.getItem('monorail-pass')}catch(e){}
+async function siteDec(buf,pass){const b=new Uint8Array(buf);if(String.fromCharCode(...b.slice(0,4))!=='MRS1')throw new Error('形式が違います');
+  const k=await crypto.subtle.importKey('raw',new TextEncoder().encode(pass),'PBKDF2',false,['deriveKey']);
+  const key=await crypto.subtle.deriveKey({name:'PBKDF2',salt:b.slice(4,20),iterations:250000,hash:'SHA-256'},k,{name:'AES-GCM',length:256},false,['decrypt']);
+  return new Uint8Array(await crypto.subtle.decrypt({name:'AES-GCM',iv:b.slice(20,32)},key,b.slice(32)))}
+async function siteFetch(name){const r=await fetch(SITE_DIR+name,{cache:'no-cache'});if(!r.ok)throw new Error('取得できません');return r.arrayBuffer()}
+async function openSites(){$('sheet').hidden=false;const B=$('shb');
+  const ask=(msg)=>{B.innerHTML=`<p>${msg}</p><input id="pw" type="password" autocomplete="current-password" placeholder="合言葉"><button class="pri" id="pwok" style="width:100%">開く</button>`;$('pwok').onclick=()=>{siteKeyPass=$('pw').value.trim();list()};$('pw').onkeydown=e=>{if(e.key==='Enter')$('pwok').click()}};
+  async function list(){if(!siteKeyPass)return ask('4人で決めた合言葉を入れてください。');B.innerHTML='<p>読み込み中…</p>';let L;
+    try{L=JSON.parse(new TextDecoder().decode(await siteDec(await siteFetch('index.bin'),siteKeyPass)))}catch(e){if(e.name==='OperationError'){siteKeyPass=null;try{localStorage.removeItem('monorail-pass')}catch(_){}return ask('合言葉が違います。もう一度入れてください。')}B.innerHTML='<p>一覧を読めませんでした。電波のある所で開いてください。</p>';return}
+    try{localStorage.setItem('monorail-pass',siteKeyPass)}catch(e){}
+    B.innerHTML=(L.length?L.slice().reverse().map(x=>`<button class="site" data-id="${esc(x.id)}"><span>${esc(x.name)}</span><small>${esc(x.added||'')}</small></button>`).join(''):'<p>まだ図面がありません。</p>')+'<p style="color:#9aa3a9;font-size:14px">一度開いた図面は、電波がなくても開けます。</p><button id="pwreset">合言葉を入れ直す</button>';
+    B.querySelectorAll('.site').forEach(b=>b.onclick=async()=>{const x=L.find(q=>q.id===b.dataset.id);if(!x)return;$('sheet').hidden=true;busy(1);
+      try{const pdf=await siteDec(await siteFetch(x.id+'.bin'),siteKeyPass);busy(0);await loadFile(new File([pdf],x.file||(x.name+'.pdf'),{type:'application/pdf'}));}catch(e){busy(0);toast('図面を開けませんでした')}});
+    $('pwreset').onclick=()=>{siteKeyPass=null;try{localStorage.removeItem('monorail-pass')}catch(_){}ask('合言葉を入れてください。')}}
+  list()}
+$('sbtn').onclick=openSites;$('sbtn2').onclick=openSites;$('shx').onclick=()=>{$('sheet').hidden=true};
 // ---- 共有ファイル（図面＋ルート一式） ----
 async function shareProject(){if(!P.drawing)return;const base=(P.drawing.name||'現場').replace(/\.[^.]+$/,'').replace(/[\\/:*?"<>|]/g,'_');
   const file=new File([JSON.stringify({app:'monorail-route',v:1,saved:new Date().toISOString(),project:P})],base+'_ルート.json',{type:'application/json'});
