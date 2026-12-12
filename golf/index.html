@@ -94,11 +94,12 @@ function grad(x,y,d=6){return{gx:(h(x+d,y)-h(x-d,y))/(2*d),gy:(h(x,y+d)-h(x,y-d)
 // ===== 状態 =====
 let S={hole:0,greens:{},me:null,aim:null,unit:'y',ex:1.5,slope:false};
 try{Object.assign(S,JSON.parse(localStorage.getItem(KEY)||'{}'))}catch(e){}
-S.aim=null;
+S.aim=null;S.unit='y';
 const save=()=>{try{localStorage.setItem(KEY,JSON.stringify({hole:S.hole,greens:S.greens,unit:S.unit,ex:S.ex,slope:S.slope}))}catch(e){}};
 let mode='me',gps=null,gpsAcc=null,top=false;
 const fmt=m=>S.unit==='y'?Math.round(m/0.9144)+'y':Math.round(m)+'m';
 const sg=v=>(v>0?'+':v<0?'−':'±')+Math.abs(v).toFixed(1);
+const fz=v=>S.unit==='y'?sg(v/0.9144)+'y':sg(v)+'m';
 // ===== 3D =====
 const stage=$('stage');
 const R=new THREE.WebGLRenderer({antialias:true});R.setPixelRatio(Math.min(devicePixelRatio||1,2));stage.prepend(R.domElement);
@@ -152,13 +153,13 @@ function feet(p,to){const G=grad(p.x,p.y);if(!to){const deg=Math.atan(Math.hypot
   const t2=Math.abs(s)<1?'':`・${s>0?'つま先上がり':'つま先下がり'} ${Math.abs(s).toFixed(1)}°`;return '足元 '+t1+t2}
 function hud(){const G=S.greens[S.hole],[par,ry,by]=HOLES[S.hole];const cards=[];
   cards.push(`<div class="card">${S.hole+1}番 Par${par}<br><span class="s">${ry}y (R) / ${by}y (B)</span></div>`);
-  if(S.me&&G){const s=shot(S.me,G);cards.push(`<div class="card">グリーンまで<br><b>${fmt(s.d)}</b><br><span class="s">高低差 ${sg(s.dz)}m ${s.dz>2?'打ち上げ':s.dz<-2?'打ち下ろし':''}<br>目安 ${fmt(s.eff)}</span></div>`)}
-  if(S.me&&S.aim){const s=shot(S.me,S.aim);let t=`<div class="card">狙いまで<br><b style="color:var(--sky)">${fmt(s.d)}</b><br><span class="s">高低差 ${sg(s.dz)}m・目安 ${fmt(s.eff)}</span>`;
+  if(S.me&&G){const s=shot(S.me,G);cards.push(`<div class="card">グリーンまで<br><b>${fmt(s.d)}</b><br><span class="s">高低差 ${fz(s.dz)} ${s.dz>2?'打ち上げ':s.dz<-2?'打ち下ろし':''}<br>目安 ${fmt(s.eff)}</span></div>`)}
+  if(S.me&&S.aim){const s=shot(S.me,S.aim);let t=`<div class="card">狙いまで<br><b style="color:var(--sky)">${fmt(s.d)}</b><br><span class="s">高低差 ${fz(s.dz)}・目安 ${fmt(s.eff)}</span>`;
     if(G){const s2=shot(S.aim,G);t+=`<br><span class="s">そこから残り ${fmt(s2.d)}</span>`}cards.push(t+'</div>')}
   $('hud').innerHTML=cards.join('');
   let info='';
   if(!S.me)info=gps===false?'GPSが使えません。地図をタップして現在地を置いてください。':'「現在地をタップ」で地図上の自分の位置をタップ（またはGPS）。';
-  else info=feet(S.me,S.aim||G)+(gpsAcc!=null?`　<span style="color:#9aa3a9">GPS精度 ±${Math.round(gpsAcc)}m</span>`:'');
+  else info=feet(S.me,S.aim||G)+(gpsAcc!=null?`　<span style="color:#9aa3a9">GPS精度 ±${S.unit==='y'?Math.round(gpsAcc/0.9144)+'y':Math.round(gpsAcc)+'m'}</span>`:'');
   if(mode==='green')info=`<b>${S.hole+1}番のグリーン</b>をタップして登録します（航空写真の明るい丸い芝）。`;
   if(!G&&mode!=='green')info+=`<br><span style="color:#ffb199">${S.hole+1}番のグリーンが未登録です。「グリーン登録」で一度タップしてください。</span>`;
   $('info').innerHTML=info}
