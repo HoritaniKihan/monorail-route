@@ -170,8 +170,37 @@ function readSpots(V){const r0=glyphsFrom(V);if(!r0)return[];const {gl,h}=r0;con
   groupNumbers(gl,h).forEach(grp=>{if(grp.length<4||grp.length>8)return;const o=orient(grp,h);if(o.unsure||!o.dot)return;const s=o.flip?-1:1;const U=g=>s*((g.cx-o.fr.mx)*o.fr.ux+(g.cy-o.fr.my)*o.fr.uy);const du=U(o.dot);
     let str='',worst=0;grp.filter(g=>g.s>=h*.5).sort((a,b)=>U(a)-U(b)).forEach(g=>{const r=raster(g,o.fr,h,o.flip).R;let best=null;for(const t of DIGIT_TP){let d=0;for(let k=0;k<r.length;k++)d+=Math.abs(t.r[k]-r[k]);if(!best||d<best[1])best=[t.d,d]}worst=Math.max(worst,best[1]);if(U(g)>du&&!str.includes('.'))str+='.';str+=best[0]});
     if(worst>20||!/^\d{1,4}\.\d{1,3}$/.test(str))return;res.push({x:o.dot.cx,y:o.dot.cy,z:parseFloat(str)})});
-  // 周りと極端に違う値（読み間違いの可能性）は除く
-  return res.filter(r=>{const nn=res.filter(q=>q!==r).map(q=>[Math.hypot(q.x-r.x,q.y-r.y),q.z]).sort((a,b)=>a[0]-b[0]).slice(0,6).map(a=>a[1]).sort((a,b)=>a-b);if(nn.length<4)return true;const m=(nn[2]+nn[3])/2;return Math.abs(r.z-m)<60})}
+  return dropOdd(res)}
+// 周りと極端に違う値（読み間違いの可能性）は除く
+function dropOdd(res){return res.filter(r=>{const nn=res.filter(q=>q!==r).map(q=>[Math.hypot(q.x-r.x,q.y-r.y),q.z]).sort((a,b)=>a[0]-b[0]).slice(0,6).map(a=>a[1]).sort((a,b)=>a-b);if(nn.length<4)return true;const m=(nn[2]+nn[3])/2;return Math.abs(r.z-m)<60})}
+// 文字データで入っている標高を読み取る。位置は数字の横の測点（小さな点）、無ければ小数点の所
+function readTextSpots(items,vt,V){
+  const L=(x,y)=>[vt[0]*x+vt[2]*y,vt[1]*x+vt[3]*y];
+  let T=items.filter(i=>i.str&&/^\s*\d{2,4}\.\d{1,3}\s*$/.test(i.str)).map(i=>{const m=i.transform,str=i.str.trim();
+    const a=Math.hypot(m[0],m[1])||1,c=Math.hypot(m[2],m[3])||1,o=L(m[4],m[5]),u=L(m[0]/a*i.width,m[1]/a*i.width),v=L(m[2],m[3]);
+    return{z:parseFloat(str),n:str.indexOf('.'),f:(str.indexOf('.')+.5)/str.length,x:o[0]+vt[4],y:o[1]+vt[5],u,v,w:Math.hypot(...u)||1,h:Math.hypot(...v)||1}});
+  // 3桁以上の標高が主。2桁は文字の大きさと高さが近いものだけ（寸法の数字を拾わない）。2桁しかない図面は20か所以上あるときだけ
+  const big=T.filter(t=>t.n>=3);
+  if(big.length>=5){const hs=big.map(t=>t.h).sort((a,b)=>a-b),hm=hs[hs.length>>1];zl=Math.min(...dropOdd(big).map(t=>t.z))-60;T=T.filter(t=>t.n>=3||(Math.abs(t.h-hm)<hm*.1&&t.z>zl))}
+  else if(T.length<20)return[];
+  const hs=T.map(t=>t.h).sort((a,b)=>a-b),h=hs[hs.length>>1];
+  // 測点: 短い線がつながって閉じた、文字よりずっと小さい輪
+  const seg=[];for(const p of V){let x0=1e9,y0=1e9,x1=-1e9,y1=-1e9;for(const[x,y]of p.pts){x0=Math.min(x0,x);y0=Math.min(y0,y);x1=Math.max(x1,x);y1=Math.max(y1,y)}if(Math.max(x1-x0,y1-y0)<h*.3)seg.push({x0,y0,x1,y1,a:p.pts[0],b:p.pts[p.pts.length-1]})}
+  const par=seg.map((_,i)=>i),f=i=>{while(par[i]!==i){par[i]=par[par[i]];i=par[i]}return i},E=new Map(),ek=q=>Math.round(q[0]/h*50)+','+Math.round(q[1]/h*50);
+  seg.forEach((s,i)=>[s.a,s.b].forEach(q=>{const k=ek(q);if(!E.has(k))E.set(k,[]);E.get(k).push(i)}));
+  E.forEach(l=>{for(let i=1;i<l.length;i++)par[f(l[i])]=f(l[0])});
+  const C=new Map();seg.forEach((s,i)=>{const r=f(i);if(!C.has(r))C.set(r,{x0:1e9,y0:1e9,x1:-1e9,y1:-1e9,ok:true});const c=C.get(r);c.x0=Math.min(c.x0,s.x0);c.y0=Math.min(c.y0,s.y0);c.x1=Math.max(c.x1,s.x1);c.y1=Math.max(c.y1,s.y1)});
+  E.forEach(l=>{if(l.length%2)C.get(f(l[0])).ok=false});
+  const D=[...C.values()].filter(c=>{const s=Math.max(c.x1-c.x0,c.y1-c.y0),t=Math.min(c.x1-c.x0,c.y1-c.y0);return c.ok&&s>h*.05&&s<h*.3&&t>s*.4}).map(c=>({x:(c.x0+c.x1)/2,y:(c.y0+c.y1)/2}));
+  // 文字の枠に近い測点から順に1対1で組み合わせる
+  const cs=h*8,G=new Map();D.forEach((d,i)=>{const k=Math.floor(d.x/cs)+','+Math.floor(d.y/cs);if(!G.has(k))G.set(k,[]);G.get(k).push(i)});
+  const pr=[];T.forEach((t,ti)=>{const mx=t.x+(t.u[0]+t.v[0])/2,my=t.y+(t.u[1]+t.v[1])/2,gx=Math.floor(mx/cs),gy=Math.floor(my/cs);
+    for(let a=-1;a<=1;a++)for(let b=-1;b<=1;b++)(G.get((gx+a)+','+(gy+b))||[]).forEach(di=>{const dx=D[di].x-mx,dy=D[di].y-my;
+      const pu=Math.max(0,Math.abs(dx*t.u[0]+dy*t.u[1])/t.w-t.w/2),pv=Math.max(0,Math.abs(dx*t.v[0]+dy*t.v[1])/t.h-t.h/2),d=Math.hypot(pu,pv);if(d<h*1.2)pr.push([d,ti,di])})});
+  pr.sort((a,b)=>a[0]-b[0]);const ut=new Map(),ud=new Set();for(const[,t,d]of pr)if(!ut.has(t)&&!ud.has(d)){ut.set(t,d);ud.add(d)}
+  return dropOdd(T.map((t,i)=>ut.has(i)?{x:D[ut.get(i)].x,y:D[ut.get(i)].y,z:t.z,dot:true}:{x:t.x+t.u[0]*t.f,y:t.y+t.u[1]*t.f,z:t.z}))}
+// 線の数字と文字の数字の両方で読めた同じ標高は1つにする
+function mergeSpots(a,b,r){return a.concat(b.filter(q=>!a.some(p=>p.z===q.z&&Math.hypot(p.x-q.x,p.y-q.y)<r)))}
 function colorLines(V){return V.filter(p=>{const c=p.c;if(c==='#000000'||c==='#ffffff')return false;const r=parseInt(c.slice(1,3),16),g=parseInt(c.slice(3,5),16),b=parseInt(c.slice(5,7),16);return Math.max(r,g,b)-Math.min(r,g,b)>60&&!(r>200&&g>200&&b<80)})
   .map(p=>({c:p.c,w:+p.w.toFixed(2),pts:p.pts.map(q=>[Math.round(q[0]*10)/10,Math.round(q[1]*10)/10])}))}
 </script>
@@ -269,7 +298,8 @@ async function loadFile(f){if(!f)return;busy(1);try{
     const page=await pdf.getPage(pg);const v1=page.getViewport({scale:1});const sc=Math.min(4096/Math.max(v1.width,v1.height),6);
     const vp=page.getViewport({scale:sc});const c=document.createElement('canvas');c.width=vp.width;c.height=vp.height;
     const g=c.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,c.width,c.height);await page.render({canvasContext:g,viewport:vp}).promise;
-    let spots=[],vlines=[];try{const V=extractVec(pdfjsLib,await page.getOperatorList(),vp);spots=readSpots(V);vlines=colorLines(V)}catch(e){}
+    let spots=[],vlines=[],V=[];try{V=extractVec(pdfjsLib,await page.getOperatorList(),vp);vlines=colorLines(V);spots=readSpots(V)}catch(e){}
+    try{spots=mergeSpots(spots,readTextSpots((await page.getTextContent()).items,vp.transform,V),sc*12)}catch(e){}
     await setDrawing(c.toDataURL('image/jpeg',.9),{type:'pdf',name:f.name,page:pg,mmPerPx:25.4/72/sc,vlines});
     if(spots.length>=5){P.contours=spots.map(q=>({z:q.z,points:[{x:q.x,y:q.y}],auto:true}));save();draw();toast(`図面から標高を${spots.length}か所読み取りました`+(vlines.length?'。ルートは「線を取り込む」で':''))}
     else if(vlines.length)toast('色の線は「線を取り込む」でルートにできます');
