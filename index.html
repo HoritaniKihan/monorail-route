@@ -260,8 +260,10 @@ const I=(x,y)=>({x:(x-view.tx)/view.s,y:(y-view.ty)/view.s});
 // P.contours=[{z, points:[{x,y}]}]（図面ピクセル座標）。1点だけのものは標高点。
 function distPoly(x,y,ps){if(ps.length===1)return Math.hypot(x-ps[0].x,y-ps[0].y);let best=1e18;
   for(let i=1;i<ps.length;i++){const a=ps[i-1],b=ps[i];const dx=b.x-a.x,dy=b.y-a.y,L=dx*dx+dy*dy;let t=L?((x-a.x)*dx+(y-a.y)*dy)/L:0;t=Math.max(0,Math.min(1,t));const d=Math.hypot(x-a.x-t*dx,y-a.y-t*dy);if(d<best)best=d}return best}
-const hasTerr=()=>!!(P.contours&&P.contours.length);
+const useMap=()=>!!(P.zsrc==='map'&&P.dem&&P.geo&&P.calib); // 勾配に地図の標高を使っているか
+const hasTerr=()=>useMap()||!!(P.contours&&P.contours.length);
 function heightAt(x,y){ // 一番近い等高線と、それと標高が違う一番近い等高線の間を距離で直線補間
+  if(useMap())return demAt(img2ll({x,y}));
   const cs=P.contours;if(!cs||!cs.length)return null;
   if(cs.every(c=>c.points.length===1)){const ds=cs.map(c=>({z:c.z,d:Math.hypot(x-c.points[0].x,y-c.points[0].y)})).sort((a,b)=>a.d-b.d).slice(0,6);if(ds[0].d<.5)return ds[0].z;let sw=0,sz=0;ds.forEach(q=>{const w=Math.pow(q.d,-2.5);sw+=w;sz+=w*q.z});return sz/sw}
   const ds=cs.map(c=>({z:c.z,d:distPoly(x,y,c.points)})).sort((a,b)=>a.d-b.d);
@@ -270,8 +272,8 @@ function terrProfile(pts){ // ルートに沿った地形の高さ（1.5mごと�
   const m=P.calib?P.calib.mPerPx:1,cum=[0];for(let i=1;i<pts.length;i++)cum.push(cum[i-1]+Math.hypot(pts[i].x-pts[i-1].x,pts[i].y-pts[i-1].y)*m);
   const tot=cum[cum.length-1],st=1.5,n=Math.max(1,Math.ceil(tot/st)),raw=[];let si=1;
   for(let k=0;k<=n;k++){const d=Math.min(tot,k*st);while(si<pts.length-1&&cum[si]<d)si++;const a=pts[si-1]||pts[0],b=pts[si]||pts[0],L=(cum[si]-cum[si-1])||1,f=Math.max(0,Math.min(1,(d-cum[si-1])/L));raw.push(heightAt(a.x+(b.x-a.x)*f,a.y+(b.y-a.y)*f))}
-  const W=4,sm=raw.map((_,k)=>{let a=0,c=0;for(let j=Math.max(0,k-W);j<=Math.min(raw.length-1,k+W);j++){a+=raw[j];c++}return a/c});
-  return{cum,zAt:d=>{const t=Math.max(0,Math.min(n,d/st)),k=Math.floor(t),f=t-k;return k>=n?sm[n]:sm[k]*(1-f)+sm[k+1]*f}}}
+  const W=4,sm=raw.map((_,k)=>{let a=0,c=0;for(let j=Math.max(0,k-W);j<=Math.min(raw.length-1,k+W);j++){if(raw[j]!=null){a+=raw[j];c++}}return c?a/c:null});
+  return{cum,zAt:d=>{const t=Math.max(0,Math.min(n,d/st)),k=Math.floor(t),f=t-k;return k>=n?sm[n]:sm[k]==null||sm[k+1]==null?null:sm[k]*(1-f)+sm[k+1]*f}}}
 function interpZ(pts){ // 高さ未入力の点: 等高線があれば地形から、なければ前後の入力済みの点から水平距離で直線補間
   if(hasTerr()){if(pts.length<2)return pts.map(p=>p.z!=null?p.z:heightAt(p.x,p.y));const pr=terrProfile(pts);return pts.map((p,i)=>p.z!=null?p.z:pr.zAt(pr.cum[i]))}
   const d=[0];for(let i=1;i<pts.length;i++)d.push(d[i-1]+Math.hypot(pts[i].x-pts[i-1].x,pts[i].y-pts[i-1].y));
@@ -326,7 +328,7 @@ function drawPos(){const q=posInfo();if(!q)return;const p=S(q.p),t=q.d.toFixed(1
   ctx.font='bold 18px sans-serif';const w=ctx.measureText(t).width+18;ctx.fillStyle='#1f2326';ctx.fillRect(p.x-w/2,p.y-46,w,30);ctx.fillStyle='#fff';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(t,p.x,p.y-30)}
 function updStat(){const st=$('stat');if(!img){st.hidden=true;return}st.hidden=false;
   if(!P.calib){st.innerHTML='縮尺が未設定です（「縮尺合わせ」で設定）';return}
-  const t=totals(R());st.innerHTML=(mode==='3d'&&t3info?`<span>${esc(t3info)}</span><br>`:'')+`${esc(R().name)}　全長 <b>${t.L.toFixed(1)}</b> m　レール <b>${t.n}</b> 本（3m）`+(t.ng?`<br><span style="color:#ff8a7a">勾配オーバー ${t.ng} 区間</span>`:'')}
+  const t=totals(R());st.innerHTML=(mode==='3d'&&t3info?`<span>${esc(t3info)}</span><br>`:'')+`${esc(R().name)}　全長 <b>${t.L.toFixed(1)}</b> m　レール <b>${t.n}</b> 本（3m）`+(useMap()?'<br><span>勾配は地図の標高で計算中</span>':'')+(t.ng?`<br><span style="color:#ff8a7a">勾配オーバー ${t.ng} 区間</span>`:'')}
 // ---- 図面の読み込み ----
 async function loadFile(f){if(!f)return;busy(1);try{
   if(/\.json$/i.test(f.name)||f.type==='application/json'){await importProject(await f.text());busy(0);return}
@@ -376,7 +378,7 @@ async function importProject(text){let o;try{o=JSON.parse(text)}catch(e){throw n
   q.routes=q.routes.filter(r=>r&&Array.isArray(r.points)).map(r=>({id:String(r.id||uid()),name:String(r.name||'ルート').slice(0,40),kind:r.kind==='recommended'?'recommended':'drawing',points:r.points.filter(p=>p&&num(p.x)&&num(p.y)).map(p=>({x:p.x,y:p.y,z:num(p.z)?p.z:null}))}));
   if(!q.routes.length)q.routes=[{id:uid(),name:'図面ルート1',kind:'drawing',points:[]}];
   q.contours=Array.isArray(q.contours)?q.contours.filter(c=>c&&num(c.z)&&Array.isArray(c.points)).map(c=>({z:c.z,auto:!!c.auto,points:c.points.filter(p=>p&&num(p.x)&&num(p.y)).map(p=>({x:p.x,y:p.y}))})).filter(c=>c.points.length):[];
-  if(q.calib&&!num(q.calib.mPerPx))q.calib=null;if(q.geo&&!['lat','lng','s','r'].every(k=>num(q.geo[k])))q.geo=null;q.cur=Math.min(Math.max(0,q.cur|0),q.routes.length-1);
+  if(q.calib&&!num(q.calib.mPerPx))q.calib=null;if(q.geo&&!['lat','lng','s','r'].every(k=>num(q.geo[k])))q.geo=null;if(!okDem(q.dem))q.dem=null;q.zsrc=q.zsrc==='map'&&q.dem?'map':'draw';q.cur=Math.min(Math.max(0,q.cur|0),q.routes.length-1);
   img=await loadImg(q.drawing.src);P=q;P.drawing.w=img.width;P.drawing.h=img.height;$('empty').hidden=true;toView('paper');fit();save();setMode(P.calib?'draw':'calib');toast('共有ファイルを開きました')}
 function loadImg(u){return new Promise((ok,ng)=>{const i=new Image();i.onload=()=>ok(i);i.onerror=()=>ng(new Error('画像を開けません'));i.src=u})}
 async function setDrawing(url,meta){
@@ -445,7 +447,7 @@ const ctxEl=$('ctx');
 // 用紙サイズ（長辺mm）。図面画像の長辺＝用紙の長辺として縮尺から実寸を出す
 const PAPERS=[['auto','PDFの用紙のまま',0],['A0','A0',1189],['A1','A1',841],['A2','A2',594],['A3','A3',420],['A4','A4',297],['B3','B3',515],['B4','B4',364]];
 let lastPaper=null;const paperSel=()=>P.calib&&P.calib.paper||lastPaper||(P.drawing.type==='pdf'?'auto':'A3');
-const MODES={paper:[['pan','移動'],['corner','写真の歪み補正'],['calib','縮尺合わせ'],['contour','等高線'],['pick','線を取り込む'],['draw','ルートを描く'],['at','何m地点か見る'],['3d','3D'],['list','一覧・共有']],map:[['mpan','現場を探す'],['place','図面を地図に合わせる'],['draw','ルートを描く'],['at','何m地点か見る'],['3d','3D'],['list','一覧・共有']]};
+const MODES={paper:[['pan','移動'],['corner','写真の歪み補正'],['calib','縮尺合わせ'],['contour','等高線'],['pick','線を取り込む'],['draw','ルートを描く'],['at','何m地点か見る'],['dem','地図の標高で勾配'],['3d','3D'],['list','一覧・共有']],map:[['mpan','現場を探す'],['place','図面を地図に合わせる'],['draw','ルートを描く'],['at','何m地点か見る'],['dem','地図の標高で勾配'],['3d','3D'],['list','一覧・共有']]};
 function setMode(m){mode=m;if(m!=='draw')sel=null;if(m!=='at')pos=null;
   $('modes').innerHTML=MODES[V].filter(([k])=>k!=='corner'||(P.drawing&&P.drawing.type==='photo'&&!P.drawing.corrected)).map(([k,t])=>`<button data-m="${k}"${k===m?' class="on"':''}>${t}</button>`).join('');
   $('vbtn').hidden=!img;$('vbtn').textContent=V==='map'?'図面で見る':'地図で見る';$('vbtn').classList.toggle('on',V==='map');
@@ -510,6 +512,56 @@ function placeMode(on){if(!map)return;const h=['dragging','touchZoom','doubleCli
   if(on&&!P.geo){const c=map.getCenter(),sz=map.getSize();const wm=map.distance(map.containerPointToLatLng([0,sz.y/2]),map.containerPointToLatLng([sz.x,sz.y/2]));
     const s=P.calib?P.calib.mPerPx:wm*.8/P.drawing.w;const E=s*P.drawing.w/2,N=-s*P.drawing.h/2;P.geo={lat:c.lat-N/LAT,lng:c.lng-E/(LAT*Math.cos(c.lat*RAD)),s,r:0};if(!P.calib)lockS=false;save();fitGeo()}
   $('map').classList.toggle('place',on&&PC);if(ovl)ovl.upd()}
+// ---- 地図の標高（国土地理院の標高タイル） ----
+// P.dem={at, f:ルートの周りの細かい格子, w:図面全体の粗い格子(3D用)} / 格子={la,ln,dla,dln,w,h,z0,u,z:高さ(Uint16),s:出どころ(Uint8)}（z,sはbase64）
+const DEMS=[['dem1a_png',17,'1m'],['dem5a_png',15,'5m'],['dem5b_png',15,'5m'],['dem5c_png',15,'5m'],['dem_png',14,'10m']];
+let demBusy=false;const demT=new Map(),demC=new WeakMap();
+function demTile(n,z,x,y){const k=n+'/'+z+'/'+x+'/'+y;if(!demT.has(k)){const p=(async()=>{const r=await fetch('https://cyberjapandata.gsi.go.jp/xyz/'+k+'.png');if(r.status===404)return null;if(!r.ok)throw new Error('標高を取れません（電波のある所でもう一度）');
+    const b=await createImageBitmap(await r.blob(),{colorSpaceConversion:'none',premultiplyAlpha:'none'}),c=document.createElement('canvas');c.width=c.height=256;const g=c.getContext('2d',{willReadFrequently:true});g.drawImage(b,0,0);const d=g.getImageData(0,0,256,256).data,o=new Float32Array(65536);
+    for(let i=0;i<65536;i++){const v=d[i*4]*65536+d[i*4+1]*256+d[i*4+2];o[i]=v===8388608||d[i*4+3]===0?NaN:(v<8388608?v:v-16777216)*.01}return o})();demT.set(k,p);p.catch(()=>demT.delete(k))}return demT.get(k)}
+// 4つの升の高さを距離の割合で混ぜる。欠けは残りで補い、一番近い升が欠けなら NaN
+function bil(get,x,y){const x0=Math.floor(x),y0=Math.floor(y),fx=x-x0,fy=y-y0;if(isNaN(get(Math.round(x),Math.round(y))))return NaN;let a=0,w=0;
+  for(let j=0;j<2;j++)for(let i=0;i<2;i++){const k=(i?fx:1-fx)*(j?fy:1-fy);if(!k)continue;const v=get(x0+i,y0+j);if(isNaN(v))continue;a+=v*k;w+=k}return a/w}
+const b64=u=>{let s='';for(let i=0;i<u.length;i+=8192)s+=String.fromCharCode(...u.subarray(i,i+8192));return btoa(s)},unb=t=>Uint8Array.from(atob(t),c=>c.charCodeAt(0));
+async function demGrid(lls,pad,minStep,maxN,from){let la0=90,la1=-90,ln0=180,ln1=-180;lls.forEach(p=>{la0=Math.min(la0,p.lat);la1=Math.max(la1,p.lat);ln0=Math.min(ln0,p.lng);ln1=Math.max(ln1,p.lng)});
+  const kx=LAT*Math.cos((la0+la1)/2*RAD);la0-=pad/LAT;la1+=pad/LAT;ln0-=pad/kx;ln1+=pad/kx;const H=(la1-la0)*LAT,W=(ln1-ln0)*kx;if(Math.max(H,W)>10000)throw new Error('範囲が広すぎます。縮尺を確かめてください');
+  const st=Math.max(minStep,Math.sqrt(W*H/maxN)),w=Math.ceil(W/st)+1,h=Math.ceil(H/st)+1,dla=st/LAT,dln=st/kx,z=new Float32Array(w*h).fill(NaN),src=new Uint8Array(w*h).fill(255);
+  for(let k=from;k<DEMS.length;k++){const[n,zm]=DEMS[k],N=256*2**zm,X=i=>(ln0+i*dln+180)/360*N-.5,Y=j=>(1-Math.asinh(Math.tan((la0+j*dla)*RAD))/Math.PI)/2*N-.5;const need=new Set();
+    for(let j=0;j<h;j++)for(let i=0;i<w;i++)if(isNaN(z[j*w+i])){const x=Math.floor(X(i)),y=Math.floor(Y(j));for(const a of[x,x+1])for(const b of[y,y+1])need.add((a>>8)+'/'+(b>>8))}
+    if(!need.size)break;if(k===0&&need.size>80)continue;const T=new Map(),q=[...need];await Promise.all(Array.from({length:6},async()=>{while(q.length){const t=q.pop(),[a,b]=t.split('/');T.set(t,await demTile(n,zm,a,b))}}));
+    const at=(x,y)=>{const t=T.get((x>>8)+'/'+(y>>8));return t?t[(y&255)*256+(x&255)]:NaN};
+    for(let j=0;j<h;j++)for(let i=0;i<w;i++){const c=j*w+i;if(!isNaN(z[c]))continue;const v=bil(at,X(i),Y(j));if(!isNaN(v)){z[c]=v;src[c]=k}}}
+  let lo=1e9,hi=-1e9;for(const v of z)if(!isNaN(v)){lo=Math.min(lo,v);hi=Math.max(hi,v)}if(hi<lo)throw new Error('この場所の標高データがありません');
+  const u=Math.max(.01,(hi-lo)/65000),e=new Uint16Array(w*h);z.forEach((v,i)=>e[i]=isNaN(v)?65535:Math.round((v-lo)/u));
+  return{la:la0,ln:ln0,dla,dln,w,h,z0:lo,u,z:b64(new Uint8Array(e.buffer)),s:b64(src)}}
+function demDec(g){let d=demC.get(g);if(!d){const e=new Uint16Array(unb(g.z).buffer);d={z:Float32Array.from(e,v=>v===65535?NaN:g.z0+v*g.u),s:unb(g.s)};demC.set(g,d)}return d}
+function gridAt(g,ll){const x=(ll.lng-g.ln)/g.dln,y=(ll.lat-g.la)/g.dla;if(!(x>=0&&y>=0&&x<=g.w-1&&y<=g.h-1))return null;const d=demDec(g),v=bil((i,j)=>i<g.w&&j<g.h?d.z[j*g.w+i]:NaN,x,y);return isNaN(v)?null:{z:v,s:d.s[Math.round(y)*g.w+Math.round(x)]}}
+function demAt(ll){const v=gridAt(P.dem.f,ll)||gridAt(P.dem.w,ll);return v?v.z:null}
+function demMin(){return Math.min(P.dem.f.z0,P.dem.w.z0)}
+function okDem(d){const g=q=>q&&['la','ln','dla','dln','w','h','z0','u'].every(k=>typeof q[k]==='number'&&isFinite(q[k]))&&q.w>1&&q.h>1&&q.w*q.h<1e6&&typeof q.z==='string'&&typeof q.s==='string';
+  try{return!!(d&&g(d.f)&&g(d.w)&&[d.f,d.w].every(q=>unb(q.z).length===q.w*q.h*2&&unb(q.s).length===q.w*q.h))}catch(e){return false}}
+async function getDem(){if(demBusy)return;demBusy=true;panel();const p=P;try{const pts=P.routes.flatMap(r=>r.points),W=P.drawing.w,H=P.drawing.h;
+    const[f,w]=await Promise.all([demGrid(pts.map(img2ll),30,1,300000,0),demGrid([[0,0],[W,0],[0,H],[W,H]].map(([x,y])=>img2ll({x,y})),20,2,60000,1)]);
+    if(p!==P)return;P.dem={at:new Date().toISOString(),f,w};P.zsrc='map';save();toast('地図の標高で勾配を計算しました')}catch(e){toast(e instanceof TypeError?'標高を取れません（電波のある所でもう一度）':e.message)}finally{demBusy=false;panel();draw()}}
+function withSrc(v,fn){const o=P.zsrc;P.zsrc=v;try{return fn()}finally{P.zsrc=o}}
+// 選択中のルートを、図面の標高と地図の標高で比べる
+function demCompare(){const pts=R().points,row=v=>withSrc(v,()=>{const t=totals(R()),g=t.s.filter(q=>q.deg!=null).map(q=>q.deg);return{L:t.L,ng:t.ng,ok:g.length>0,up:Math.max(0,...g),dn:Math.max(0,...g.map(q=>-q))}});
+  const o={draw:row('draw'),map:row('map'),src:{},out:0,n:0,far:0};
+  const A=P.contours&&P.contours.length?withSrc('draw',()=>terrProfile(pts)):null,B=withSrc('map',()=>terrProfile(pts)),L=B.cum[B.cum.length-1];let sum=0,mx=0,c=0;
+  for(let i=1;i<pts.length;i++){const a=pts[i-1],b=pts[i],l=B.cum[i]-B.cum[i-1],k=Math.max(1,Math.ceil(l/1.5));for(let j=0;j<k;j++){const f=j/k,x=a.x+(b.x-a.x)*f,y=a.y+(b.y-a.y)*f,v=gridAt(P.dem.f,img2ll({x,y}));o.n++;if(A&&Math.min(...P.contours.map(c=>distPoly(x,y,c.points)))*P.calib.mPerPx>10)o.far++;if(!v)o.out++;else{const t=(DEMS[v.s]||['','','?'])[2];o.src[t]=(o.src[t]||0)+1}}}
+  if(A)for(let d=0;d<=L;d+=1.5){const a=A.zAt(d),b=B.zAt(d);if(a==null||b==null)continue;const q=b-a;sum+=q;c++;if(Math.abs(q)>Math.abs(mx))mx=q}
+  if(c)o.diff={avg:sum/c,max:mx};
+  // 合わせ方の目安: 図面の標高の点・線と地図の標高の差（中央値）
+  const e=(P.contours||[]).map(q=>{const v=demAt(img2ll(q.points[0]));return v==null?null:Math.abs(v-q.z)}).filter(v=>v!=null).sort((a,b)=>a-b);if(e.length>=3)o.fit=e[e.length>>1];return o}
+function demPanel(){const c=P.calib,msg=t=>{ctxEl.innerHTML=`<span class="hint">${t}</span>`};
+  if(!c)return msg('先に「縮尺合わせ」で縮尺を設定してください。');if(!P.geo)return msg('先に「地図で見る」の「図面を地図に合わせる」で、図面の位置を決めてください。');
+  if(!P.routes.some(r=>r.points.length>1))return msg('まだルートがありません。先にルートを作ってください。');
+  if(demBusy)return msg('国土地理院の標高を取っています…');
+  if(!P.dem){ctxEl.innerHTML='<span class="hint">図面を合わせた位置をもとに、国土地理院の標高データでルートの勾配を計算します。図面の標高は消えません。</span><button class="pri" id="dg">地図の標高を取る</button>';$('dg').onclick=getDem;return}
+  let h='';if(R().points.length>1){const o=demCompare(),sg=v=>(v>0?'+':'')+v.toFixed(1)+'m',tr=(k,t)=>`<tr><td>${t}${(useMap()?'map':'draw')===k?' ✓':''}</td>${o[k].ok?`<td>${o[k].L.toFixed(1)}m</td><td>${o[k].up.toFixed(1)}°</td><td>${o[k].dn.toFixed(1)}°</td><td class="${o[k].ng?'ng':''}">${o[k].ng}区間</td>`:'<td colspan="4">高さがありません</td>'}</tr>`;
+    h=`<div id="segs"><table><tr><th>${esc(R().name)}</th><th>全長</th><th>上り最大</th><th>下り最大</th><th>オーバー</th></tr>${tr('draw','図面')}${tr('map','地図')}</table><p style="margin:6px 0 0;color:#9aa3a9">${o.fit!=null?`合わせ方の目安: 図面の標高の点との差 およそ${o.fit.toFixed(1)}m（小さいほど合っています）。`:''}${o.diff?`ルート上の差（地図−図面）: 平均 ${sg(o.diff.avg)}、一番大きい所 ${sg(o.diff.max)}。`:''}${Object.keys(o.src).length?'使ったデータ: '+Object.entries(o.src).map(([k,n])=>`${k}間隔 ${Math.round(n/o.n*100)}%`).join('・')+'（国土地理院）。':''}急な斜面では、図面の合わせ方が少しずれるだけで勾配も変わります。${R().points.some(p=>p.z!=null)?'手で入れた高さは、どちらでもそのまま使います。':''}</p>${o.fit>3?`<p class="warn" style="margin:6px 0 0"><b>図面の合わせ方がずれているかもしれません。</b>図面の標高の点と地図の標高が、およそ${o.fit.toFixed(1)}m違います。「図面を地図に合わせる」で位置と向きを直してください。</p>`:o.far?`<p class="warn" style="margin:6px 0 0">このルートの${Math.max(1,Math.round(o.far/o.n*100))}%は、図面の標高の点や線から10m以上離れています。そこの図面の標高は推測なので、地図の標高のほうを見てください。</p>`:''}${o.out?'<p class="warn" style="margin:6px 0 0">ルートが標高を取った範囲からはみ出しています。「取り直す」を押してください。</p>':''}</div>`}
+  ctxEl.innerHTML=h+`<label>勾配に使う標高 <select id="ds"><option value="draw">図面の標高</option><option value="map"${useMap()?' selected':''}>地図の標高</option></select></label><button id="dg">取り直す</button>`;
+  $('ds').onchange=e=>{P.zsrc=e.target.value;save();panel();draw()};$('dg').onclick=getDem}
 function opa(){return`<label>図面の濃さ <input id="op" type="range" min="0" max="1" step=".05" value="${opac}" style="width:7em;padding:0"></label>`}
 function bindOpa(){$('op').oninput=e=>{opac=+e.target.value;ovl&&ovl.upd()}}
 function tickPts(r){const pts=r.points,out=[];if(!P.calib)return out;const segs=segInfo(pts);let acc=0,n=0;
@@ -569,6 +621,7 @@ function panel(){
   if(mode==='3d'){ctxEl.innerHTML=!c?'<span class="hint">先に縮尺を設定してください。</span>':`<span class="hint">1本指で回転、2本指で拡大・移動。色の切れ目が3mのレール1本です。</span><label>高さの強調 <select id="ex">${[1,2,3,5].map(v=>`<option value="${v}"${v===ex3?' selected':''}>${v}倍</option>`).join('')}</select></label><label><input id="pl" type="checkbox"${plane3?' checked':''} style="width:auto;min-height:0"> 図面を表示</label><button id="rv">視点を戻す</button>`;
     if(c){$('ex').onchange=e=>{ex3=+e.target.value;build3d(true)};$('pl').onchange=e=>{plane3=e.target.checked;build3d(false)};$('rv').onclick=()=>build3d(true)}return}
   if((mode==='draw'||mode==='at')&&V==='map'&&!P.geo){ctxEl.innerHTML='<span class="hint">先に「図面を地図に合わせる」で図面の位置を決めてください。</span>';return}
+  if(mode==='dem')return demPanel();
   if(mode==='at'){const q=posInfo();ctxEl.innerHTML=!c?'<span class="hint">先に「縮尺合わせ」で縮尺を設定してください。</span>':!P.routes.some(r=>r.points.length>1)?'<span class="hint">まだルートがありません。先に「図面で見る」の「線を取り込む」か「ルートを描く」でルートを作ってください。</span>':
       q?`<div id="atv"><span>${esc(R().name)}　始点から <b>${q.d.toFixed(1)}</b> m 地点</span><span>終点まで ${q.rest.toFixed(1)}m</span><span>レール ${q.n}本目</span>${q.z!=null?`<span>標高 約${q.z.toFixed(1)}m</span>`:''}${q.deg!=null?`<span class="${q.ng?'ng':''}">ここの勾配 ${q.deg>0?'上り':'下り'} ${Math.abs(q.deg).toFixed(1)}°</span>`:''}</div>`:
       '<span class="hint">ルートの線の上をタップすると、始点（緑の点）から何m地点かが出ます。ルートは変わりません。</span>';return}
@@ -638,24 +691,24 @@ function build3d(resetView){if(!T3||!P.calib)return;const {g,cam,oc}=T3;while(g.
   const r=R(),pts=r.points,m=P.calib.mPerPx;const zi=interpZ(pts);const known=zi.filter(v=>v!=null);
   // 両端の未入力は一番近い入力済みの高さ、全部未入力なら0
   const zs=zi.map((v,i)=>{if(v!=null)return v;if(!known.length)return 0;let a=i;while(a>=0&&zi[a]==null)a--;if(a>=0)return zi[a];let b=i;while(zi[b]==null)b++;return zi[b]});
-  const terr=hasTerr();let zmin=known.length?Math.min(...zs):0;if(terr)zmin=Math.min(zmin,...P.contours.map(c=>c.z));
-  let tmax=0;const LIFT=terr?.6:0,gH=(x,y)=>terr?heightAt(x,y):zmin;
+  const terr=hasTerr();let zmin=known.length?Math.min(...zs):0;const mz=useMap();if(terr)zmin=Math.min(known.length?zmin:1e9,mz?demMin():Math.min(...P.contours.map(c=>c.z)));
+  let tmax=0;const LIFT=terr?.6:0,gH=(x,y)=>terr?heightAt(x,y)??zmin:zmin;
   const W=P.drawing.w*m,H=P.drawing.h*m;let cx=W/2,cy=H/2;if(pts.length){cx=pts.reduce((a,p)=>a+p.x,0)/pts.length*m;cy=pts.reduce((a,p)=>a+p.y,0)/pts.length*m}
   const V3=(x,y,z)=>new THREE.Vector3(x*m-cx,(z-zmin)*ex3,y*m-cy);
   // 図面を地面に
   if(plane3){if(T3.texSrc!==P.drawing.src){T3.tex&&T3.tex.dispose();T3.tex=new THREE.TextureLoader().load(P.drawing.src);T3.texSrc=P.drawing.src;T3.tex.anisotropy=4}
     let pm;if(terr){const nx=Math.max(8,Math.round(90*Math.min(1,W/H))),ny=Math.max(8,Math.round(90*Math.min(1,H/W)));const geo=new THREE.PlaneGeometry(W,H,nx,ny),pa=geo.attributes.position;
-        for(let k=0;k<pa.count;k++){const x=pa.getX(k),y=pa.getY(k);const zz=(heightAt((x+W/2)/m,(H/2-y)/m)-zmin)*ex3;pa.setZ(k,zz);if(zz>tmax)tmax=zz}geo.rotateX(-Math.PI/2);geo.computeVertexNormals();
+        for(let k=0;k<pa.count;k++){const x=pa.getX(k),y=pa.getY(k);const zz=(gH((x+W/2)/m,(H/2-y)/m)-zmin)*ex3;pa.setZ(k,zz);if(zz>tmax)tmax=zz}geo.rotateX(-Math.PI/2);geo.computeVertexNormals();
         pm=new THREE.Mesh(geo,new THREE.MeshLambertMaterial({map:T3.tex,side:THREE.DoubleSide}));pm.position.set(W/2-cx,-.05,H/2-cy)}
       else{pm=new THREE.Mesh(new THREE.PlaneGeometry(W,H),new THREE.MeshBasicMaterial({map:T3.tex,transparent:true,opacity:.85,side:THREE.DoubleSide}));pm.rotation.x=-Math.PI/2;pm.position.set(W/2-cx,-.05,H/2-cy)}g.add(pm)}
   else{const gr=new THREE.GridHelper(Math.max(W,H),Math.max(2,Math.round(Math.max(W,H)/10)),0x8899aa,0xc5ced6);gr.position.set(W/2-cx,-.05,H/2-cy);g.add(gr)}
-  if(terr)P.contours.forEach(c=>{if(c.points.length<2)return;const vs=[];c.points.forEach((p,k)=>{if(k){const a=c.points[k-1];const n=Math.ceil(Math.hypot(p.x-a.x,p.y-a.y)*m/2);for(let j=1;j<=n;j++){const x=a.x+(p.x-a.x)*j/n,y=a.y+(p.y-a.y)*j/n;vs.push(V3(x,y,heightAt(x,y)+.15/ex3))}}else vs.push(V3(p.x,p.y,c.z+.15/ex3))});
+  if(terr&&!mz)P.contours.forEach(c=>{if(c.points.length<2)return;const vs=[];c.points.forEach((p,k)=>{if(k){const a=c.points[k-1];const n=Math.ceil(Math.hypot(p.x-a.x,p.y-a.y)*m/2);for(let j=1;j<=n;j++){const x=a.x+(p.x-a.x)*j/n,y=a.y+(p.y-a.y)*j/n;vs.push(V3(x,y,heightAt(x,y)+.15/ex3))}}else vs.push(V3(p.x,p.y,c.z+.15/ex3))});
     g.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(vs),new THREE.LineBasicMaterial({color:0x1e6fd9})))});
   t3info='';if(pts.length<2){if(resetView)fitCam(new THREE.Box3(new THREE.Vector3(-W/2,0,-H/2),new THREE.Vector3(W/2,10,H/2)));return}
   // 3mごとに区切った点列
   const pr=terr?terrProfile(pts):null;const segs=segInfo(pts),seq=[{x:pts[0].x,y:pts[0].y,z:zs[0],tick:false,ng:false}];let cum=0,nt=1;
   segs.forEach(sg=>{const a=pts[sg.i-1],b=pts[sg.i],za=zs[sg.i-1],zb=zs[sg.i];const dh=Math.hypot(b.x-a.x,b.y-a.y)*m,L=Math.hypot(dh,zb-za)||0;const deg=dh?Math.atan2(zb-za,dh)*180/Math.PI:0;const ng=deg>UP_MAX||deg<-DOWN_MAX;
-    const man=a.z!=null&&b.z!=null;while(L&&nt*RAIL<=cum+L+1e-9){const f=(nt*RAIL-cum)/L,x=a.x+(b.x-a.x)*f,y=a.y+(b.y-a.y)*f;seq.push({x,y,z:terr&&!man?pr.zAt(pr.cum[sg.i-1]+f*(pr.cum[sg.i]-pr.cum[sg.i-1])):za+(zb-za)*f,tick:true,ng});nt++}
+    const man=a.z!=null&&b.z!=null;while(L&&nt*RAIL<=cum+L+1e-9){const f=(nt*RAIL-cum)/L,x=a.x+(b.x-a.x)*f,y=a.y+(b.y-a.y)*f;seq.push({x,y,z:(terr&&!man?pr.zAt(pr.cum[sg.i-1]+f*(pr.cum[sg.i]-pr.cum[sg.i-1])):null)??za+(zb-za)*f,tick:true,ng});nt++}
     const last=seq[seq.length-1];if(Math.hypot(last.x-b.x,last.y-b.y)*m>1e-3)seq.push({x:b.x,y:b.y,z:zb,tick:false,ng});else last.ng=last.ng||ng;cum+=L});
   // レール1本（目盛りから目盛りまで）ごとの勾配
   let upM=0,dnM=0;{let li=0,hd=0;for(let i=1;i<seq.length;i++){hd+=Math.hypot(seq[i].x-seq[i-1].x,seq[i].y-seq[i-1].y)*m;if(!seq[i].tick&&i<seq.length-1)continue;if(hd<.3){continue}
@@ -668,7 +721,7 @@ function build3d(resetView){if(!T3||!P.calib)return;const {g,cam,oc}=T3;while(g.
   [[0,0x2fbf71],[seq.length-1,0xff6a13]].forEach(([k,c])=>{const s=seq[k];const sp=new THREE.Mesh(new THREE.SphereGeometry(rad*3,16,12),new THREE.MeshLambertMaterial({color:c}));sp.position.copy(V3(s.x,s.y,s.z+LIFT));g.add(sp)});
   pts.forEach((p,i)=>{const v=V3(p.x,p.y,zs[i]+LIFT);const by=(gH(p.x,p.y)-zmin)*ex3,hh=Math.max(v.y-by,.01);const pst=new THREE.Mesh(new THREE.CylinderGeometry(rad*.6,rad*.6,hh,8),new THREE.MeshLambertMaterial({color:0x1f2326}));pst.position.set(v.x,by+hh/2,v.z);g.add(pst)});
   box.expandByPoint(new THREE.Vector3(box.min.x,0,box.min.z));if(resetView)fitCam(box,tmax);
-  const sg=segs.filter(x=>x.deg!=null);const zz=seq.map(q=>q.z);t3info=(known.length||terr)?`高低差 ${(Math.max(...zz)-Math.min(...zz)).toFixed(1)}m　最大 上り${upM.toFixed(1)}° 下り${dnM.toFixed(1)}°`+(terr?'（等高線から）':''):'高さ未入力（平らに表示）';updStat()}
+  const sg=segs.filter(x=>x.deg!=null);const zz=seq.map(q=>q.z);t3info=(known.length||terr)?`高低差 ${(Math.max(...zz)-Math.min(...zz)).toFixed(1)}m　最大 上り${upM.toFixed(1)}° 下り${dnM.toFixed(1)}°`+(terr?(mz?'（地図の標高から）':'（等高線から）'):''):'高さ未入力（平らに表示）';updStat()}
 function fitCam(box,tmax){const {cam,oc}=T3;const c=box.getCenter(new THREE.Vector3()),sz=box.getSize(new THREE.Vector3());const R0=1.5*Math.max(sz.x,sz.z,sz.y*2,10)/Math.min(1,Math.max(.45,cam.aspect));
   oc.target.copy(c);cam.position.set(c.x+R0*.35,Math.max(c.y+R0*.8,(tmax||0)+R0*.5),c.z+R0*.6);cam.near=R0/500;cam.far=R0*50;cam.updateProjectionMatrix();oc.update()}
 let tt=0;function toast(m){const t=$('toast');t.textContent=m;t.style.opacity=1;clearTimeout(tt);tt=setTimeout(()=>t.style.opacity=0,2600)}
