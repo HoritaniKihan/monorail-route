@@ -44,6 +44,9 @@ button:disabled{opacity:.4}
 .ovl{position:absolute;left:0;top:0;transform-origin:0 0;pointer-events:none;max-width:none!important}
 .pt{width:18px;height:18px;border-radius:50%;background:#fff;border:3px solid #1f2326;margin:-9px 0 0 -9px}
 .pt.s{background:#2fbf71}.pt.e{background:#ff6a13}.pt.sel{border-color:#00b4ff;transform:scale(1.3)}
+.at{width:18px;height:18px;margin:-12px 0 0 -12px;border-radius:50%;background:#00b4ff;border:3px solid #fff;position:relative;box-sizing:content-box}
+.at b{position:absolute;left:50%;bottom:26px;transform:translateX(-50%);background:#1f2326;color:#fff;font:bold 18px/30px sans-serif;padding:0 9px;white-space:nowrap}
+#atv{display:flex;flex-wrap:wrap;gap:2px 16px;align-items:baseline;width:100%}#atv b{color:var(--acc);font-size:24px}
 .tk{font:bold 12px sans-serif;color:#fff;text-shadow:0 0 3px #000,0 0 3px #000;white-space:nowrap}
 #vbtn.on{background:var(--acc);border-color:var(--acc);color:#1b1000;font-weight:700}
 #empty{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px;text-align:center}
@@ -286,7 +289,7 @@ function draw(){
   (P.contours||[]).forEach(c=>{const sp=c.points.map(S);if(sp.length>1)line(sp,'#1e6fd9',mode==='contour'?3:2);else{ctx.beginPath();ctx.arc(sp[0].x,sp[0].y,c.auto?3:5,0,7);ctx.fillStyle='#1e6fd9';ctx.fill()}
     if(mode==='contour'||mode==='3d'){ctx.fillStyle='#1e6fd9';ctx.font='bold 13px sans-serif';ctx.textAlign='left';ctx.textBaseline='bottom';ctx.fillText(c.z+'m',sp[0].x+7,sp[0].y-5)}});
   if(mode==='contour'&&cDraft.length){const sp=cDraft.map(S);line(sp,'#1e6fd9',3,[8,5]);sp.forEach(p=>{ctx.beginPath();ctx.arc(p.x,p.y,5,0,7);ctx.fillStyle='#fff';ctx.fill();ctx.strokeStyle='#1e6fd9';ctx.lineWidth=2;ctx.stroke()})}
-  P.routes.forEach((r,ri)=>drawRoute(r,ri===P.cur));
+  P.routes.forEach((r,ri)=>drawRoute(r,ri===P.cur));if(mode==='at')drawPos();
   if(mode==='calib'){const pts=calibPts;pts.forEach((p,i)=>mark(S(p),'#00b4ff',i?'B':'A'));if(pts.length===2){line(pts.map(S),'#00b4ff',3,[8,6])}}
   if(mode==='corner'){corners.forEach((p,i)=>mark(S(p),'#00e07a',String(i+1)));if(corners.length>1){const q=corners.length===4?order(corners):corners;line(q.map(S).concat(corners.length===4?[S(q[0])]:[]),'#00e07a',2,[6,5])}}
   updStat();
@@ -309,6 +312,18 @@ function drawRoute(r,cur){
     const z=pts[i].z??(zi[i]!=null?'≈'+zi[i].toFixed(1):null);if(z!=null){ctx.fillStyle='#1f2326';ctx.font='12px sans-serif';ctx.textAlign='left';ctx.textBaseline='bottom';ctx.fillText(z+'m',p.x+9,p.y-6)}})}
 }
 function totals(r){const s=segInfo(r.points);const L=s.reduce((a,b)=>a+b.L,0);return{L,n:Math.ceil(L/RAIL-1e-9),ng:s.filter(x=>x.ng).length,s}}
+// ---- 何m地点か見る: タップした所に一番近いルート上の地点を出す（ルートは変えない） ----
+let pos=null; // {i,f}: 選択中ルートの点 i-1→i の間の f（0〜1）
+function tapAt(x,y,proj){if(!P.calib)return;let b=null; // proj: 図面の座標→画面の座標
+  [P.cur,...P.routes.keys()].forEach(ri=>{const sp=P.routes[ri].points.map(proj);for(let i=1;i<sp.length;i++){const a=sp[i-1],c=sp[i],dx=c.x-a.x,dy=c.y-a.y;
+    const f=Math.max(0,Math.min(1,((x-a.x)*dx+(y-a.y)*dy)/(dx*dx+dy*dy||1))),d=Math.hypot(a.x+dx*f-x,a.y+dy*f-y);if(!b||d<b.d-1e-6)b={ri,i,f,d}}});
+  if(!b)return;if(b.d>30)return toast('ルートの線の上をタップしてください');
+  if(b.ri!==P.cur){P.cur=b.ri;hist=[];save()}pos={i:b.i,f:b.f};panel();draw()}
+function posInfo(){const pts=R().points;if(!pos||!P.calib||!pts[pos.i])return null;const s=segInfo(pts),zs=interpZ(pts),a=pts[pos.i-1],b=pts[pos.i],za=zs[pos.i-1],zb=zs[pos.i],g=s[pos.i-1];
+  const L=s.reduce((t,q)=>t+q.L,0),d=s.slice(0,pos.i-1).reduce((t,q)=>t+q.L,0)+g.L*pos.f;
+  return{p:{x:a.x+(b.x-a.x)*pos.f,y:a.y+(b.y-a.y)*pos.f},d,rest:Math.max(0,L-d),n:Math.max(1,Math.min(Math.ceil(L/RAIL-1e-9),Math.floor(d/RAIL+1e-9)+1)),z:za!=null&&zb!=null?za+(zb-za)*pos.f:null,deg:g.deg,ng:g.ng}}
+function drawPos(){const q=posInfo();if(!q)return;const p=S(q.p),t=q.d.toFixed(1)+'m';ctx.beginPath();ctx.arc(p.x,p.y,9,0,7);ctx.fillStyle='#00b4ff';ctx.fill();ctx.lineWidth=3;ctx.strokeStyle='#fff';ctx.stroke();
+  ctx.font='bold 18px sans-serif';const w=ctx.measureText(t).width+18;ctx.fillStyle='#1f2326';ctx.fillRect(p.x-w/2,p.y-46,w,30);ctx.fillStyle='#fff';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(t,p.x,p.y-30)}
 function updStat(){const st=$('stat');if(!img){st.hidden=true;return}st.hidden=false;
   if(!P.calib){st.innerHTML='縮尺が未設定です（「縮尺合わせ」で設定）';return}
   const t=totals(R());st.innerHTML=(mode==='3d'&&t3info?`<span>${esc(t3info)}</span><br>`:'')+`${esc(R().name)}　全長 <b>${t.L.toFixed(1)}</b> m　レール <b>${t.n}</b> 本（3m）`+(t.ng?`<br><span style="color:#ff8a7a">勾配オーバー ${t.ng} 区間</span>`:'')}
@@ -423,14 +438,15 @@ function tap(x,y,h){const p=I(x,y);
   else if(mode==='calib'){if(calibPts.length>=2)calibPts=[];calibPts.push(p);panel();draw()}
   else if(mode==='corner'){if(corners.length>=4)corners=[];corners.push(p);panel();draw()}
   else if(mode==='contour'){if(cPt){if(cZ==null||isNaN(cZ))return toast('先に標高を入れてください');P.contours.push({z:cZ,points:[p]});save();toast(cZ+'m の標高点を登録');panel();draw();return}cDraft.push(p);panel();draw()}
+  else if(mode==='at')tapAt(x,y,S)
   else if(mode==='pick')pickLine(p)}
 // ---- 下の操作盤 ----
 const ctxEl=$('ctx');
 // 用紙サイズ（長辺mm）。図面画像の長辺＝用紙の長辺として縮尺から実寸を出す
 const PAPERS=[['auto','PDFの用紙のまま',0],['A0','A0',1189],['A1','A1',841],['A2','A2',594],['A3','A3',420],['A4','A4',297],['B3','B3',515],['B4','B4',364]];
 let lastPaper=null;const paperSel=()=>P.calib&&P.calib.paper||lastPaper||(P.drawing.type==='pdf'?'auto':'A3');
-const MODES={paper:[['pan','移動'],['corner','写真の歪み補正'],['calib','縮尺合わせ'],['contour','等高線'],['pick','線を取り込む'],['draw','ルートを描く'],['3d','3D'],['list','一覧・共有']],map:[['mpan','現場を探す'],['place','図面を地図に合わせる'],['draw','ルートを描く'],['3d','3D'],['list','一覧・共有']]};
-function setMode(m){mode=m;if(m!=='draw')sel=null;
+const MODES={paper:[['pan','移動'],['corner','写真の歪み補正'],['calib','縮尺合わせ'],['contour','等高線'],['pick','線を取り込む'],['draw','ルートを描く'],['at','何m地点か見る'],['3d','3D'],['list','一覧・共有']],map:[['mpan','現場を探す'],['place','図面を地図に合わせる'],['draw','ルートを描く'],['at','何m地点か見る'],['3d','3D'],['list','一覧・共有']]};
+function setMode(m){mode=m;if(m!=='draw')sel=null;if(m!=='at')pos=null;
   $('modes').innerHTML=MODES[V].filter(([k])=>k!=='corner'||(P.drawing&&P.drawing.type==='photo'&&!P.drawing.corrected)).map(([k,t])=>`<button data-m="${k}"${k===m?' class="on"':''}>${t}</button>`).join('');
   $('vbtn').hidden=!img;$('vbtn').textContent=V==='map'?'図面で見る':'地図で見る';$('vbtn').classList.toggle('on',V==='map');
   if(map)placeMode(m==='place');$('v3').hidden=m!=='3d';if(m==='3d')show3d();panel();draw()}
@@ -455,7 +471,7 @@ function initMap(){if(map){map.invalidateSize();return}if(!window.L){toast('地�
       const q=p=>map.latLngToLayerPoint(img2ll(p));const p0=q({x:0,y:0}),p1=q({x:W,y:0}),p2=q({x:0,y:H});
       el.style.width=W+'px';el.style.height=H+'px';el.style.opacity=opac;el.style.transform=`matrix(${(p1.x-p0.x)/W},${(p1.y-p0.y)/W},${(p2.x-p0.x)/H},${(p2.y-p0.y)/H},${p0.x},${p0.y})`}});
   ovl=new Ovl().addTo(map);rtLayer=L.layerGroup().addTo(map);
-  map.on('click',e=>{if(mode!=='draw'||!P.geo)return;snap();R().points.push({...ll2img(e.latlng),z:null});sel=R().points.length-1;save();panel();draw()});
+  map.on('click',e=>{if(mode==='at'&&P.geo)return tapAt(e.containerPoint.x,e.containerPoint.y,p=>map.latLngToContainerPoint(img2ll(p)));if(mode!=='draw'||!P.geo)return;snap();R().points.push({...ll2img(e.latlng),z:null});sel=R().points.length-1;save();panel();draw()});
   if(P.geo)fitGeo();else map.setView([36.2,138.2],5);
   const mc=map.getContainer();const pt=new Map();let g=null;
   const cp=e=>map.mouseEventToContainerPoint(e);
@@ -499,13 +515,14 @@ function bindOpa(){$('op').oninput=e=>{opac=+e.target.value;ovl&&ovl.upd()}}
 function tickPts(r){const pts=r.points,out=[];if(!P.calib)return out;const segs=segInfo(pts);let acc=0,n=0;
   segs.forEach(s=>{const a=pts[s.i-1],b=pts[s.i];if(!s.L)return;let t=RAIL-acc;while(t<=s.L+1e-9){n++;const f=t/s.L;out.push({x:a.x+(b.x-a.x)*f,y:a.y+(b.y-a.y)*f,n});t+=RAIL}acc=(acc+s.L)%RAIL});return out}
 function renderMap(){if(!map||!rtLayer)return;rtLayer.clearLayers();if(ovl)ovl.upd();if(!P.geo)return;
+  if(mode==='at'){const q=posInfo();if(q)L.marker(img2ll(q.p),{interactive:false,zIndexOffset:2000,icon:L.divIcon({className:'',html:`<div class="at"><b>${q.d.toFixed(1)}m</b></div>`,iconSize:[0,0]})}).addTo(rtLayer)}
   P.routes.forEach((r,ri)=>{if(!r.points.length)return;const cur=ri===P.cur;const ll=r.points.map(img2ll);
     L.polyline(ll,{color:'#fff',weight:cur?8:5,opacity:.9,interactive:false}).addTo(rtLayer);L.polyline(ll,{color:cur?'#ff6a13':'#c0c6ca',weight:cur?4:3,interactive:false}).addTo(rtLayer);
     segInfo(r.points).forEach(s=>{if(s.ng)L.polyline([ll[s.i-1],ll[s.i]],{color:'#ff3b3b',weight:4,interactive:false}).addTo(rtLayer)});
     if(!cur)return;
     tickPts(r).forEach(t=>{const p=img2ll(t);L.circleMarker(p,{radius:t.n%10?2.5:4,color:'#1f2326',weight:1,fillColor:'#fff',fillOpacity:1,interactive:false}).addTo(rtLayer);
       if(t.n%10===0)L.marker(p,{interactive:false,icon:L.divIcon({className:'tk',html:t.n*RAIL+'m',iconAnchor:[-8,8]})}).addTo(rtLayer)});
-    r.points.forEach((p,i)=>{const m=L.marker(ll[i],{draggable:mode==='draw',icon:L.divIcon({className:'',html:`<div class="pt${i===0?' s':i===r.points.length-1?' e':''}${i===sel?' sel':''}"></div>`,iconSize:[0,0]})}).addTo(rtLayer);
+    r.points.forEach((p,i)=>{const m=L.marker(ll[i],{draggable:mode==='draw',interactive:mode==='draw',icon:L.divIcon({className:'',html:`<div class="pt${i===0?' s':i===r.points.length-1?' e':''}${i===sel?' sel':''}"></div>`,iconSize:[0,0]})}).addTo(rtLayer);
       m.on('click',()=>{if(mode!=='draw')return;sel=i;panel();renderMap()});m.on('dragstart',snap);m.on('dragend',e=>{Object.assign(r.points[i],ll2img(e.target.getLatLng()));sel=i;save();panel();draw()})})})}
 async function search(){const q=$('q').value.trim();if(!q)return;const m=q.match(/^\s*(-?\d+(?:\.\d+)?)\s*[, ]\s*(-?\d+(?:\.\d+)?)\s*$/);
   if(m){map.setView([+m[1],+m[2]],18);return}
@@ -551,7 +568,10 @@ function panel(){
     $('pt').onchange=e=>{pickTol=+e.target.value};return}
   if(mode==='3d'){ctxEl.innerHTML=!c?'<span class="hint">先に縮尺を設定してください。</span>':`<span class="hint">1本指で回転、2本指で拡大・移動。色の切れ目が3mのレール1本です。</span><label>高さの強調 <select id="ex">${[1,2,3,5].map(v=>`<option value="${v}"${v===ex3?' selected':''}>${v}倍</option>`).join('')}</select></label><label><input id="pl" type="checkbox"${plane3?' checked':''} style="width:auto;min-height:0"> 図面を表示</label><button id="rv">視点を戻す</button>`;
     if(c){$('ex').onchange=e=>{ex3=+e.target.value;build3d(true)};$('pl').onchange=e=>{plane3=e.target.checked;build3d(false)};$('rv').onclick=()=>build3d(true)}return}
-  if(mode==='draw'&&V==='map'&&!P.geo){ctxEl.innerHTML='<span class="hint">先に「図面を地図に合わせる」で図面の位置を決めてください。</span>';return}
+  if((mode==='draw'||mode==='at')&&V==='map'&&!P.geo){ctxEl.innerHTML='<span class="hint">先に「図面を地図に合わせる」で図面の位置を決めてください。</span>';return}
+  if(mode==='at'){const q=posInfo();ctxEl.innerHTML=!c?'<span class="hint">先に「縮尺合わせ」で縮尺を設定してください。</span>':!P.routes.some(r=>r.points.length>1)?'<span class="hint">まだルートがありません。先に「図面で見る」の「線を取り込む」か「ルートを描く」でルートを作ってください。</span>':
+      q?`<div id="atv"><span>${esc(R().name)}　始点から <b>${q.d.toFixed(1)}</b> m 地点</span><span>終点まで ${q.rest.toFixed(1)}m</span><span>レール ${q.n}本目</span>${q.z!=null?`<span>標高 約${q.z.toFixed(1)}m</span>`:''}${q.deg!=null?`<span class="${q.ng?'ng':''}">ここの勾配 ${q.deg>0?'上り':'下り'} ${Math.abs(q.deg).toFixed(1)}°</span>`:''}</div>`:
+      '<span class="hint">ルートの線の上をタップすると、始点（緑の点）から何m地点かが出ます。ルートは変わりません。</span>';return}
   if(mode==='draw'){const r=R();const pt=sel!=null?r.points[sel]:null;
     ctxEl.innerHTML=`<select id="rs">${P.routes.map((x,i)=>`<option value="${i}"${i===P.cur?' selected':''}>${esc(x.name)}</option>`).join('')}<option value="new">＋新しいルート</option></select>`+
     (pt?`<label>点${sel+1}の高さ <input id="z" type="number" inputmode="decimal" step="any" value="${pt.z??''}" placeholder="m"> m</label><button id="del">点を削除</button>`:`<span class="hint">${V==='map'?'地図をタップして点を追加。':'図面のルートに沿って順にタップ。'}点はドラッグで動かせます。</span>`)+
