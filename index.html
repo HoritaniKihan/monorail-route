@@ -618,8 +618,8 @@ function panel(){
     $('cub').onclick=()=>{cDraft.pop();panel();draw()};$('cdl').onclick=()=>{P.contours.pop();save();panel();draw()};return}
   if(mode==='pick'){ctxEl.innerHTML=`<span class="hint">${P.drawing&&P.drawing.vlines&&P.drawing.vlines.length?'PDFの線データから正確に取り込みます。':''}図面のルートの色の線（ピンクなど）を1回タップすると、同じ色の線をたどってルートとして取り込みます。枝分かれは別のルートになります。</span><label>色の近さ <select id="pt">${[[35,'厳しめ'],[60,'ふつう'],[90,'ゆるめ']].map(([v,t])=>`<option value="${v}"${v===pickTol?' selected':''}>${t}</option>`).join('')}</select></label>`;
     $('pt').onchange=e=>{pickTol=+e.target.value};return}
-  if(mode==='3d'){ctxEl.innerHTML=!c?'<span class="hint">先に縮尺を設定してください。</span>':`<span class="hint">1本指で回転、2本指で拡大・移動。色の切れ目が3mのレール1本です。</span><label>高さの強調 <select id="ex">${[1,2,3,5].map(v=>`<option value="${v}"${v===ex3?' selected':''}>${v}倍</option>`).join('')}</select></label><label><input id="pl" type="checkbox"${plane3?' checked':''} style="width:auto;min-height:0"> 図面を表示</label><button id="rv">視点を戻す</button>`;
-    if(c){$('ex').onchange=e=>{ex3=+e.target.value;build3d(true)};$('pl').onchange=e=>{plane3=e.target.checked;build3d(false)};$('rv').onclick=()=>build3d(true)}return}
+  if(mode==='3d'){ctxEl.innerHTML=!c?'<span class="hint">先に縮尺を設定してください。</span>':`<span class="hint">1本指で回転、2本指で拡大・移動。色の切れ目が3mのレール1本です。${!P.geo?'<br>航空写真を貼るには、先に「地図で見る」の「図面を地図に合わせる」で位置を決めてください。':(gnd()==='both'||gnd()==='photo')?`<br>航空写真: 国土地理院。${useMap()?'':hasTerr()?'山の形は図面の標高から作っています。「地図の標高で勾配」を使うと、写真の地形に合います。':'高さがないので平らです。「地図の標高で勾配」を使うと、山の形になります。'}`:''}</span><label>高さの強調 <select id="ex">${[1,2,3,5].map(v=>`<option value="${v}"${v===ex3?' selected':''}>${v}倍</option>`).join('')}</select></label><label>地面 <select id="gd">${[['both','航空写真＋図面'],['photo','航空写真'],['draw','図面'],['none','なし']].map(([v,t])=>`<option value="${v}"${v===gnd()?' selected':''}${!P.geo&&(v==='both'||v==='photo')?' disabled':''}>${t}</option>`).join('')}</select></label>${gnd()==='both'?opa():''}<button id="rv">視点を戻す</button>`;
+    if(c){$('ex').onchange=e=>{ex3=+e.target.value;build3d(true)};$('gd').onchange=e=>{ground3=e.target.value;panel();build3d(false)};if($('op')){$('op').oninput=e=>{opac=+e.target.value};$('op').onchange=()=>build3d(false)}$('rv').onclick=()=>build3d(true)}return}
   if((mode==='draw'||mode==='at')&&V==='map'&&!P.geo){ctxEl.innerHTML='<span class="hint">先に「図面を地図に合わせる」で図面の位置を決めてください。</span>';return}
   if(mode==='dem')return demPanel();
   if(mode==='at'){const q=posInfo();ctxEl.innerHTML=!c?'<span class="hint">先に「縮尺合わせ」で縮尺を設定してください。</span>':!P.routes.some(r=>r.points.length>1)?'<span class="hint">まだルートがありません。先に「図面で見る」の「線を取り込む」か「ルートを描く」でルートを作ってください。</span>':
@@ -676,7 +676,25 @@ function pickLine2(p){if(pickVec(p))return;const W=img.width,H=img.height;const 
   P.cur=empty?0:n0;hist=[];save();setMode('draw');toast(`${paths.length}本のルートを取り込みました`+(paths.length>1?'（枝分かれは別ルート）':''))}
 // ---- 3D表示（three.js） ----
 const THREE_URL='https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js',ORBIT_URL='https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js';
-let T3=null,ex3=1,plane3=true,t3info='';
+let T3=null,ex3=1,ground3=null,t3info='';
+// 3Dの地面: both=航空写真＋図面 / photo / draw / none。地図に合わせてあれば航空写真を使う
+const gnd=()=>{const v=ground3||(P.geo?'both':'draw');return P.geo||v==='none'?v:'draw'};
+const photoT=new Map();function photoTile(z,x,y){const k=z+'/'+x+'/'+y;if(!photoT.has(k)){if(photoT.size>300)photoT.clear();photoT.set(k,new Promise(ok=>{const i=new Image();i.crossOrigin='anonymous';i.onload=()=>ok(i);i.onerror=()=>{photoT.delete(k);ok(null)};i.src='https://cyberjapandata.gsi.go.jp/xyz/seamlessphoto/'+k+'.jpg?3d'}))}return photoT.get(k)} // ?3d: 地図用に保存した写真（加工に使えない形）と分ける
+// 航空写真を図面と同じ向き・範囲に切り出した画像を作る
+async function photoCanvas(){const W=P.drawing.w,H=P.drawing.h,k=Math.min(1,3072/Math.max(W,H)),c=document.createElement('canvas');c.width=Math.round(W*k);c.height=Math.round(H*k);const g=c.getContext('2d');g.fillStyle='#7d8a78';g.fillRect(0,0,c.width,c.height);
+  const cs=[[0,0],[W,0],[0,H],[W,H]].map(([x,y])=>img2ll({x,y}));let z=18,b;const X=(v,n)=>(v+180)/360*n,Y=(v,n)=>(1-Math.asinh(Math.tan(v*RAD))/Math.PI)/2*n;
+  for(;;z--){const n=2**z,xs=cs.map(p=>X(p.lng,n)),ys=cs.map(p=>Y(p.lat,n));b=[Math.min(...xs),Math.max(...xs),Math.min(...ys),Math.max(...ys)].map(Math.floor);if((b[1]-b[0]+1)*(b[3]-b[2]+1)<=64||z<=8)break}
+  const n=2**z,at=(x,y)=>{const p=ll2img(L.latLng(Math.atan(Math.sinh(Math.PI*(1-2*y/n)))/RAD,x/n*360-180));return{x:p.x*k,y:p.y*k}};
+  const ts=[];for(let x=b[0];x<=b[1];x++)for(let y=b[2];y<=b[3];y++){const q=[at(x,y),at(x+1,y),at(x,y+1),at(x+1,y+1)];if(Math.max(...q.map(p=>p.x))<0||Math.min(...q.map(p=>p.x))>c.width||Math.max(...q.map(p=>p.y))<0||Math.min(...q.map(p=>p.y))>c.height)continue;ts.push({q,i:photoTile(z,x,y)})}
+  let ok=0;for(const t of ts){const i=await t.i;if(!i)continue;ok++;const[o,u,v]=t.q;g.setTransform((u.x-o.x)/256,(u.y-o.y)/256,(v.x-o.x)/256,(v.y-o.y)/256,o.x,o.y);g.drawImage(i,0,0,256.6,256.6)}
+  if(!ok)throw new Error('航空写真を取れません（電波のある所でもう一度）');if(ok<ts.length)toast('航空写真の一部を取れませんでした');return c}
+// 地面の絵を用意する。写真は届くまで図面を貼っておき、できたら貼り替える
+function groundTex(){const v=gnd(),src=P.drawing.src,key=v==='draw'?src:[v,P.geo.lat,P.geo.lng,P.geo.s,P.geo.r,v==='both'?opac:'',src].join('|');
+  const set=(t,k)=>{T3.tex&&T3.tex.dispose();T3.tex=t;T3.texSrc=k;t.anisotropy=4};if(T3.texSrc===key)return;
+  if(T3.texSrc==null||v==='draw'||T3.texFor!==src)set(new THREE.TextureLoader().load(src),src);T3.texFor=src;if(v==='draw'){T3.want=null;return}
+  if(T3.want===key)return;T3.want=key;(async()=>{try{const c=await photoCanvas();if(T3.want!==key)return;if(v==='both'){const g=c.getContext('2d');g.setTransform(1,0,0,1,0,0);g.globalAlpha=opac*.4;g.fillStyle='#fff';g.fillRect(0,0,c.width,c.height); // 線が見えるよう少しだけ白くし、図面は掛け合わせて紙の白を消す
+      g.globalAlpha=Math.min(1,opac*1.7);g.globalCompositeOperation='multiply';g.imageSmoothingQuality='high';g.drawImage(img,0,0,c.width,c.height)}
+    T3.want=null;set(new THREE.CanvasTexture(c),key);if(mode==='3d')build3d(false)}catch(e){if(T3.want===key){T3.want=null;toast(e.message)}}})()}
 function loadScript(u){return new Promise((ok,ng)=>{const e=document.createElement('script');e.src=u;e.onload=ok;e.onerror=()=>ng(new Error('3Dの部品を読み込めません'));document.head.appendChild(e)})}
 async function show3d(){if(!P.calib)return;try{if(!window.THREE)await loadScript(THREE_URL);if(!THREE.OrbitControls)await loadScript(ORBIT_URL)}catch(e){toast(e.message);return}
   if(!T3){const el=$('v3');let rd;try{rd=new THREE.WebGLRenderer({antialias:true,alpha:true})}catch(e){toast('この端末では3D表示が使えません');return}
@@ -696,11 +714,11 @@ function build3d(resetView){if(!T3||!P.calib)return;const {g,cam,oc}=T3;while(g.
   const W=P.drawing.w*m,H=P.drawing.h*m;let cx=W/2,cy=H/2;if(pts.length){cx=pts.reduce((a,p)=>a+p.x,0)/pts.length*m;cy=pts.reduce((a,p)=>a+p.y,0)/pts.length*m}
   const V3=(x,y,z)=>new THREE.Vector3(x*m-cx,(z-zmin)*ex3,y*m-cy);
   // 図面を地面に
-  if(plane3){if(T3.texSrc!==P.drawing.src){T3.tex&&T3.tex.dispose();T3.tex=new THREE.TextureLoader().load(P.drawing.src);T3.texSrc=P.drawing.src;T3.tex.anisotropy=4}
+  if(gnd()!=='none'){groundTex();
     let pm;if(terr){const nx=Math.max(8,Math.round(90*Math.min(1,W/H))),ny=Math.max(8,Math.round(90*Math.min(1,H/W)));const geo=new THREE.PlaneGeometry(W,H,nx,ny),pa=geo.attributes.position;
         for(let k=0;k<pa.count;k++){const x=pa.getX(k),y=pa.getY(k);const zz=(gH((x+W/2)/m,(H/2-y)/m)-zmin)*ex3;pa.setZ(k,zz);if(zz>tmax)tmax=zz}geo.rotateX(-Math.PI/2);geo.computeVertexNormals();
-        pm=new THREE.Mesh(geo,new THREE.MeshLambertMaterial({map:T3.tex,side:THREE.DoubleSide}));pm.position.set(W/2-cx,-.05,H/2-cy)}
-      else{pm=new THREE.Mesh(new THREE.PlaneGeometry(W,H),new THREE.MeshBasicMaterial({map:T3.tex,transparent:true,opacity:.85,side:THREE.DoubleSide}));pm.rotation.x=-Math.PI/2;pm.position.set(W/2-cx,-.05,H/2-cy)}g.add(pm)}
+        pm=new THREE.Mesh(geo,new THREE.MeshLambertMaterial({map:T3.tex,color:gnd()==='draw'?0xffffff:0xc4c4c4,side:THREE.DoubleSide}));pm.position.set(W/2-cx,-.05,H/2-cy)}
+      else{pm=new THREE.Mesh(new THREE.PlaneGeometry(W,H),new THREE.MeshBasicMaterial({map:T3.tex,transparent:true,opacity:gnd()==='draw'?.85:1,side:THREE.DoubleSide}));pm.rotation.x=-Math.PI/2;pm.position.set(W/2-cx,-.05,H/2-cy)}g.add(pm)}
   else{const gr=new THREE.GridHelper(Math.max(W,H),Math.max(2,Math.round(Math.max(W,H)/10)),0x8899aa,0xc5ced6);gr.position.set(W/2-cx,-.05,H/2-cy);g.add(gr)}
   if(terr&&!mz)P.contours.forEach(c=>{if(c.points.length<2)return;const vs=[];c.points.forEach((p,k)=>{if(k){const a=c.points[k-1];const n=Math.ceil(Math.hypot(p.x-a.x,p.y-a.y)*m/2);for(let j=1;j<=n;j++){const x=a.x+(p.x-a.x)*j/n,y=a.y+(p.y-a.y)*j/n;vs.push(V3(x,y,heightAt(x,y)+.15/ex3))}}else vs.push(V3(p.x,p.y,c.z+.15/ex3))});
     g.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(vs),new THREE.LineBasicMaterial({color:0x1e6fd9})))});
