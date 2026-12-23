@@ -40,6 +40,7 @@ button:disabled{opacity:.4}
 #cv{position:absolute;inset:0;width:100%;height:100%}
 #map{position:absolute;inset:0;z-index:0;background:#2a2f33}
 #v3{position:absolute;inset:0;z-index:1;background:linear-gradient(#bcd3e4,#e9eef1);touch-action:none}#v3 canvas{display:block;width:100%;height:100%}
+#map.place::after{content:'＋';position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:900;pointer-events:none;color:#ff6a13;font:700 30px/1 sans-serif;text-shadow:0 0 3px #fff,0 0 3px #fff}
 .ovl{position:absolute;left:0;top:0;transform-origin:0 0;pointer-events:none;max-width:none!important}
 .pt{width:18px;height:18px;border-radius:50%;background:#fff;border:3px solid #1f2326;margin:-9px 0 0 -9px}
 .pt.s{background:#2fbf71}.pt.e{background:#ff6a13}.pt.sel{border-color:#00b4ff;transform:scale(1.3)}
@@ -439,7 +440,7 @@ $('vbtn').onclick=()=>{if(!img)return;toView(V==='map'?'paper':'map');
   if(V==='map'){initMap();setMode(P.geo?(P.calib?'draw':'place'):'mpan')}else{setMode(P.calib?'draw':'calib');resize()}};
 // ---- 地図（航空写真）への重ね合わせ ----
 // P.geo={lat,lng,s,r}: 図面の左上(0,0)の位置、1pxあたりの実長s(m)、回転r(rad, 図面のx軸が東から北へ回る角度)
-const LAT=111320,RAD=Math.PI/180;let ovl=null,rtLayer=null,lockS=true,gpsW=null,gpsM=null,gpsC=null,opac=.6;
+const LAT=111320,RAD=Math.PI/180;let ovl=null,rtLayer=null,lockS=true,gpsW=null,gpsM=null,gpsC=null,opac=.6;const PC=matchMedia('(any-hover:hover) and (any-pointer:fine)').matches;
 function img2ll(p){const G=P.geo,c=Math.cos(G.r),s=Math.sin(G.r);const E=G.s*(p.x*c+p.y*s),N=G.s*(p.x*s-p.y*c);return L.latLng(G.lat+N/LAT,G.lng+E/(LAT*Math.cos(G.lat*RAD)))}
 function ll2img(ll){const G=P.geo,c=Math.cos(G.r),s=Math.sin(G.r);const E=(ll.lng-G.lng)*LAT*Math.cos(G.lat*RAD),N=(ll.lat-G.lat)*LAT;return{x:(E*c+N*s)/G.s,y:(E*s-N*c)/G.s}}
 function initMap(){if(map){map.invalidateSize();return}if(!window.L){toast('地図を読み込めませんでした');return}
@@ -458,6 +459,15 @@ function initMap(){if(map){map.invalidateSize();return}if(!window.L){toast('地�
   if(P.geo)fitGeo();else map.setView([36.2,138.2],5);
   const mc=map.getContainer();const pt=new Map();let g=null;
   const cp=e=>map.mouseEventToContainerPoint(e);
+  // パソコン: Shift+ドラッグで回転、Shift+ホイールで拡大縮小（どちらも画面の「＋」が中心）
+  let rt=null;const ang=e=>{const p=cp(e),c=map.latLngToContainerPoint(rt.ll);return Math.atan2(p.y-c.y,p.x-c.x)};
+  mc.addEventListener('pointerdown',e=>{if(mode!=='place'||!P.geo||e.pointerType!=='mouse'||!e.shiftKey||e.button)return;e.stopImmediatePropagation();e.preventDefault();mc.setPointerCapture(e.pointerId);rt={ll:pivot(),id:e.pointerId};rt.a=ang(e)},true);
+  mc.addEventListener('pointermove',e=>{if(!rt||e.pointerId!==rt.id)return;e.stopImmediatePropagation();const a=ang(e);turn(rt.a-a,1,rt.ll);rt.a=a},true);
+  const rend=e=>{if(!rt||e.pointerId!==rt.id)return;e.stopImmediatePropagation();rt=null;save()};
+  mc.addEventListener('pointerup',rend,true);mc.addEventListener('pointercancel',rend,true);
+  mc.addEventListener('wheel',e=>{if(mode!=='place'||!P.geo||!e.shiftKey)return;e.preventDefault();e.stopImmediatePropagation();
+    if(lockS&&P.calib)return toast('大きさを変えるときは「縮尺を固定」を外してください');
+    turn(0,Math.exp(-(e.deltaY||e.deltaX)/2000),pivot());P.calib={mPerPx:P.geo.s,how:'地図'};save();updStat()},{capture:true,passive:false});
   mc.addEventListener('pointerdown',e=>{if(mode!=='place'||!P.geo)return;mc.setPointerCapture(e.pointerId);pt.set(e.pointerId,cp(e));g=start()},true);
   mc.addEventListener('pointermove',e=>{if(mode!=='place'||!pt.has(e.pointerId)||!g)return;pt.set(e.pointerId,cp(e));
     const v=[...pt.values()],a0=g.p[0],a=v[0];if(!a0)return;let q0,q1;
@@ -471,12 +481,19 @@ function initMap(){if(map){map.invalidateSize();return}if(!window.L){toast('地�
   function start(){const W=P.drawing.w;return{p:[...pt.values()].map(p=>({...p})),q0:map.latLngToContainerPoint(img2ll({x:0,y:0})),q1:map.latLngToContainerPoint(img2ll({x:W,y:0}))}}
 }
 function geoFrom(q0,q1){const o=map.containerPointToLatLng(L.point(q0.x,q0.y)),l=map.containerPointToLatLng(L.point(q1.x,q1.y));const E=(l.lng-o.lng)*LAT*Math.cos(o.lat*RAD),N=(l.lat-o.lat)*LAT;
-  let s=Math.hypot(E,N)/P.drawing.w;if(lockS&&P.calib)s=P.calib.mPerPx;P.geo={lat:o.lat,lng:o.lng,s,r:Math.atan2(N,E)}}
+  let s=Math.hypot(E,N)/P.drawing.w;if(lockS&&P.calib)s=P.calib.mPerPx;P.geo={lat:o.lat,lng:o.lng,s,r:Math.atan2(N,E)};if($('rd'))$('rd').value=degR()}
+// 回す中心: 図面が画面の中央にあれば画面の中央、なければ図面の中央
+function pivot(){map.invalidateSize({pan:false});const c=map.getCenter(),p=ll2img(c),W=P.drawing.w,H=P.drawing.h;return p.x>=0&&p.y>=0&&p.x<=W&&p.y<=H?c:img2ll({x:W/2,y:H/2})}
+// 地点 ll を動かさずに、図面を dr（rad, 左回りが正）回して k 倍にする
+function turn(dr,k,ll){const G=P.geo,p=ll2img(ll);G.r+=dr;G.s*=k;const c=Math.cos(G.r),s=Math.sin(G.r);
+  G.lat=ll.lat-G.s*(p.x*s-p.y*c)/LAT;G.lng=ll.lng-G.s*(p.x*c+p.y*s)/(LAT*Math.cos(G.lat*RAD));renderMap();if($('rd'))$('rd').value=degR()}
+// 画面での傾き（度, 右回りが正, -180〜180）
+function degR(){const d=-P.geo.r/RAD;return+(d-360*Math.round(d/360)).toFixed(1)||0}
 function fitGeo(){const W=P.drawing.w,H=P.drawing.h;map.fitBounds(L.latLngBounds([img2ll({x:0,y:0}),img2ll({x:W,y:0}),img2ll({x:0,y:H}),img2ll({x:W,y:H})]),{padding:[20,20]})}
 function placeMode(on){if(!map)return;const h=['dragging','touchZoom','doubleClickZoom','scrollWheelZoom','boxZoom'];h.forEach(k=>map[k]&&(on?map[k].disable():map[k].enable()));
   if(on&&!P.geo){const c=map.getCenter(),sz=map.getSize();const wm=map.distance(map.containerPointToLatLng([0,sz.y/2]),map.containerPointToLatLng([sz.x,sz.y/2]));
     const s=P.calib?P.calib.mPerPx:wm*.8/P.drawing.w;const E=s*P.drawing.w/2,N=-s*P.drawing.h/2;P.geo={lat:c.lat-N/LAT,lng:c.lng-E/(LAT*Math.cos(c.lat*RAD)),s,r:0};if(!P.calib)lockS=false;save();fitGeo()}
-  if(ovl)ovl.upd()}
+  $('map').classList.toggle('place',on&&PC);if(ovl)ovl.upd()}
 function opa(){return`<label>図面の濃さ <input id="op" type="range" min="0" max="1" step=".05" value="${opac}" style="width:7em;padding:0"></label>`}
 function bindOpa(){$('op').oninput=e=>{opac=+e.target.value;ovl&&ovl.upd()}}
 function tickPts(r){const pts=r.points,out=[];if(!P.calib)return out;const segs=segInfo(pts);let acc=0,n=0;
@@ -517,8 +534,11 @@ function panel(){
       P.calib={mPerPx:mpp,how:(pp==='auto'?'PDF':pp)+' 1/'+n,paper:pp,n};if(P.geo)P.geo.s=mpp;save();toast((pp==='auto'?'':pp+'で')+'縮尺 1/'+n+' を設定しました');setMode('draw')}}
   if(mode==='mpan'){ctxEl.innerHTML=`<input id="q" placeholder="住所・地名 または 緯度,経度" style="flex:1 1 12em;width:auto"><button id="qb">検索</button><button id="gps">${gpsW!=null?'現在地 ON':'現在地'}</button>${opa()}`;
     $('qb').onclick=search;$('q').onkeydown=e=>{if(e.key==='Enter')search()};$('gps').onclick=toggleGps;bindOpa()}
-  if(mode==='place'){ctxEl.innerHTML=`<span class="hint">1本指で図面を移動、2本指で回転・拡大。道や建物を航空写真に合わせます。</span>${c?`<label><input id="lk" type="checkbox"${lockS?' checked':''} style="width:auto;min-height:0"> 縮尺を固定</label>`:''}${opa()}<button class="pri" id="pdone">完了</button>`;
-    if($('lk'))$('lk').onchange=e=>{lockS=e.target.checked};bindOpa();$('pdone').onclick=()=>setMode(P.calib?'draw':'mpan')}
+  if(mode==='place'){ctxEl.innerHTML=`<span class="hint">1本指で図面を移動、2本指で回転・拡大。道や建物を航空写真に合わせます。${PC?'<br>パソコン：ドラッグで移動、Shift＋ドラッグで回転、Shift＋ホイールで拡大・縮小（「縮尺を固定」を外したとき）。':''}</span>${PC&&P.geo?`<span style="display:flex;flex-wrap:wrap;gap:6px;align-items:center"><button data-rot="-1">左へ1°</button><button data-rot="-.1">左へ0.1°</button><label>角度 <input id="rd" type="number" step="any" value="${degR()}" style="width:5.5em"> °</label><button data-rot=".1">右へ0.1°</button><button data-rot="1">右へ1°</button></span>`:''}${c?`<label><input id="lk" type="checkbox"${lockS?' checked':''} style="width:auto;min-height:0"> 縮尺を固定</label>`:''}${opa()}<button class="pri" id="pdone">完了</button>`;
+    if($('lk'))$('lk').onchange=e=>{lockS=e.target.checked};bindOpa();
+    ctxEl.querySelectorAll('[data-rot]').forEach(b=>b.onclick=()=>{turn(-b.dataset.rot*RAD,1,pivot());save()});
+    if($('rd'))$('rd').onchange=e=>{const v=parseFloat(e.target.value);if(isNaN(v)){e.target.value=degR();return}turn(-v*RAD-P.geo.r,1,pivot());save()};
+    $('pdone').onclick=()=>setMode(P.calib?'draw':'mpan')}
   if(mode==='contour'){const n=(P.contours||[]).length;
     ctxEl.innerHTML=`<span class="hint">${cPt?'標高を入れてから、図面のその地点をタップすると標高点になります。':`標高を決めて、図面の等高線に沿ってタップ（${cDraft.length}点）。1点だけなら標高点になります。`}登録済み ${n} 件。</span><label>標高 <input id="cz" type="number" inputmode="decimal" step="any" value="${cZ??''}" placeholder="m"> m</label><button id="czm">－</button><button id="czp">＋</button><label>間隔 <select id="cs">${[1,2,5,10].map(v=>`<option${v===cStep?' selected':''}>${v}</option>`).join('')}</select> m</label><button class="pri" id="cok2"${cDraft.length?'':' disabled'}>この線を確定</button><button id="cub"${cDraft.length?'':' disabled'}>1点戻す</button><button id="cdl"${n?'':' disabled'}>最後の線を消す</button>${(P.contours||[]).some(c=>c.auto)?'<button id="cauto">自動で読んだ標高を消す</button>':''}<label><input id="cpt" type="checkbox"${cPt?' checked':''} style="width:auto;min-height:0"> 標高点（1タップで登録）</label>`;
     if($('cauto'))$('cauto').onclick=()=>{P.contours=P.contours.filter(c=>!c.auto);save();panel();draw()};
